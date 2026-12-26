@@ -1,6 +1,7 @@
 package com.local.studyplayer.data.media
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
@@ -59,6 +60,13 @@ class ShadowingRecorder(private val context: Context) {
         stopPlayback()
         return runCatching {
             val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setVolume(1.0f, 1.0f)
                 setDataSource(file.absolutePath)
                 setOnCompletionListener {
                     stopPlayback()

@@ -25,6 +25,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -39,12 +41,17 @@ import com.local.studyplayer.data.model.EmbeddedSubtitleTrack
 import com.local.studyplayer.data.model.SubtitleDisplayMode
 import com.local.studyplayer.ui.common.FormatUtils
 import com.local.studyplayer.ui.theme.AppColors
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoreSettingsSheet(
     uiState: PlayerUiState,
     onSelectSubtitleMode: (SubtitleDisplayMode) -> Unit,
+    onSelectVolumeBoost: (Float) -> Unit,
+    onChangePrimarySubtitleSize: (Float) -> Unit,
+    onChangeSecondarySubtitleSize: (Float) -> Unit,
+    onSelectSubtitleSizePreset: (Float, Float) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
@@ -55,6 +62,13 @@ fun MoreSettingsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val speedOptions = listOf(0.5f, 0.75f, 0.85f, 1.0f, 1.25f, 1.5f, 2.0f)
+    val volumeBoostOptions = listOf(1.0f, 1.5f, 2.0f, 3.0f, 4.0f)
+    val sizePresets = listOf(
+        Triple("小", 18f, 14f),
+        Triple("标准", 23f, 17f),
+        Triple("大", 27f, 20f),
+        Triple("超大", 32f, 23f)
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -77,7 +91,106 @@ fun MoreSettingsSheet(
                 fontWeight = FontWeight.SemiBold
             )
 
-            // 1. Subtitle Display Mode
+            // 1. Volume Boost (software PCM boost + soft limiter)
+            SectionBlock(title = "音量增强 (${(uiState.volumeBoost * 100).toInt()}%)") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    volumeBoostOptions.forEach { boost ->
+                        val selected = kotlin.math.abs(uiState.volumeBoost - boost) < 0.05f
+                        OptionChip(
+                            label = "${(boost * 100).toInt()}%",
+                            selected = selected,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSelectVolumeBoost(boost) }
+                        )
+                    }
+                }
+            }
+
+            // 2. Subtitle Font Size (presets + independent primary/secondary sliders)
+            SectionBlock(
+                title = "字幕文字大小 (主 ${uiState.primarySubtitleSizeSp.roundToInt()}sp / 译 ${uiState.secondarySubtitleSizeSp.roundToInt()}sp)"
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    sizePresets.forEach { (label, pSp, sSp) ->
+                        val selected = kotlin.math.abs(uiState.primarySubtitleSizeSp - pSp) < 0.6f &&
+                            kotlin.math.abs(uiState.secondarySubtitleSizeSp - sSp) < 0.6f
+                        OptionChip(
+                            label = label,
+                            selected = selected,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onSelectSubtitleSizePreset(pSp, sSp) }
+                        )
+                    }
+                }
+
+                // Primary subtitle slider (English)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "主字幕",
+                        color = AppColors.TextSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.width(44.dp)
+                    )
+                    Slider(
+                        value = uiState.primarySubtitleSizeSp,
+                        onValueChange = { onChangePrimarySubtitleSize(it.roundToInt().toFloat()) },
+                        valueRange = 14f..36f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = AppColors.Accent,
+                            inactiveTrackColor = AppColors.Divider
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${uiState.primarySubtitleSizeSp.roundToInt()}sp",
+                        color = AppColors.TextPrimary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.width(36.dp)
+                    )
+                }
+
+                // Secondary subtitle slider (Chinese)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "译文字",
+                        color = AppColors.TextSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.width(44.dp)
+                    )
+                    Slider(
+                        value = uiState.secondarySubtitleSizeSp,
+                        onValueChange = { onChangeSecondarySubtitleSize(it.roundToInt().toFloat()) },
+                        valueRange = 12f..28f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = AppColors.Accent,
+                            inactiveTrackColor = AppColors.Divider
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${uiState.secondarySubtitleSizeSp.roundToInt()}sp",
+                        color = AppColors.TextPrimary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.width(36.dp)
+                    )
+                }
+            }
+
+            // 3. Subtitle Display Mode
             SectionBlock(title = "字幕显示模式") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -95,7 +208,7 @@ fun MoreSettingsSheet(
                 }
             }
 
-            // 2. Playback Speed
+            // 3. Playback Speed
             SectionBlock(title = "播放倍速 (${FormatUtils.formatSpeed(uiState.playbackSpeed)})") {
                 Row(
                     modifier = Modifier

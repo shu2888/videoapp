@@ -1,10 +1,13 @@
 package com.local.studyplayer.ui.player
 
 import android.app.Application
+import android.content.Context
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
@@ -13,9 +16,13 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.local.studyplayer.StudyPlayerApp
 import com.local.studyplayer.data.media.ShadowingRecorder
+import com.local.studyplayer.data.media.VolumeBoostAudioProcessor
 import com.local.studyplayer.data.model.EmbeddedSubtitleTrack
 import com.local.studyplayer.data.model.SubtitleCue
 import com.local.studyplayer.data.model.SubtitleDisplayMode
@@ -45,6 +52,7 @@ data class PlayerUiState(
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
+    val volumeBoost: Float = VolumeBoostAudioProcessor.DEFAULT_GAIN,
     val isFavorite: Boolean = false,
 
     // Subtitles
@@ -56,6 +64,8 @@ data class PlayerUiState(
     val liveEmbeddedSecondary: String = "",
     val embeddedTracks: List<EmbeddedSubtitleTrack> = emptyList(),
     val subtitleDisplayMode: SubtitleDisplayMode = SubtitleDisplayMode.BILINGUAL,
+    val primarySubtitleSizeSp: Float = 23f,
+    val secondarySubtitleSizeSp: Float = 17f,
     val subtitleOffsetMs: Long = 0L,
     val bookmarkedCueIndices: Set<Int> = emptySet(),
 
@@ -93,12 +103,44 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val prefs = app.preferencesStore
     private val shadowingRecorder = ShadowingRecorder(application)
 
-    val exoPlayer: ExoPlayer = ExoPlayer.Builder(application).build()
+    private val initialVolumeBoost = prefs.getVolumeBoost()
+    private val volumeBoostProcessor = VolumeBoostAudioProcessor(initialGain = initialVolumeBoost)
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+
+    val exoPlayer: ExoPlayer = run {
+        val renderersFactory = object : DefaultRenderersFactory(application) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(volumeBoostProcessor))
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+        }
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        ExoPlayer.Builder(application, renderersFactory)
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .build()
+            .apply {
+                volume = 1.0f
+            }
+    }
 
     private val _uiState = MutableStateFlow(
         PlayerUiState(
             subtitleDisplayMode = prefs.getSubtitleDisplayMode(),
-            playbackSpeed = prefs.getPlaybackSpeed()
+            primarySubtitleSizeSp = prefs.getPrimarySubtitleSizeSp(),
+            secondarySubtitleSizeSp = prefs.getSecondarySubtitleSizeSp(),
+            playbackSpeed = prefs.getPlaybackSpeed(),
+            volumeBoost = initialVolumeBoost
         )
     )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -113,6 +155,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var lastAutoPausedCueIndex: Int = -1
 
     private val playerListener = object : Player.Listener {
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            attachLoudnessEnhancer(audioSessionId)
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _uiState.update { it.copy(isPlaying = isPlaying) }
             if (!isPlaying) {
@@ -197,6 +243,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     init {
         exoPlayer.addListener(playerListener)
         exoPlayer.playbackParameters = PlaybackParameters(_uiState.value.playbackSpeed)
+        attachLoudnessEnhancer(exoPlayer.audioSessionId)
         startPositionTicker()
     }
 
@@ -478,9 +525,85 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(playbackSpeed = clamped) }
     }
 
+    fun setVolumeBoost(boost: Float) {
+        val clamped = boost.coerceIn(VolumeBoostAudioProcessor.MIN_GAIN, VolumeBoostAudioProcessor.MAX_GAIN)
+        volumeBoostProcessor.gainFactor = clamped
+        exoPlayer.volume = 1.0f
+        applyLoudnessGain(clamped)
+        prefs.saveVolumeBoost(clamped)
+        _uiState.update { it.copy(volumeBoost = clamped) }
+        showMessage("音量增强：${(clamped * 100).toInt()}%")
+    }
+
+    fun cycleVolumeBoost() {
+        val levels = listOf(1.0f, 1.5f, 2.0f, 3.0f, 4.0f)
+        val current = _uiState.value.volumeBoost
+        val next = levels.firstOrNull { it > current + 0.05f } ?: levels.first()
+        setVolumeBoost(next)
+    }
+
+    private fun attachLoudnessEnhancer(audioSessionId: Int) {
+        if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) return
+        releaseLoudnessEnhancer()
+        runCatching {
+            val enhancer = LoudnessEnhancer(audioSessionId)
+            loudnessEnhancer = enhancer
+            applyLoudnessGain(_uiState.value.volumeBoost)
+        }
+    }
+
+    private fun applyLoudnessGain(boost: Float) {
+        val enhancer = loudnessEnhancer ?: return
+        runCatching {
+            // Extra gentle hardware loudness assist on top of PCM gain
+            val targetGainMb = when {
+                boost >= 3.9f -> 900
+                boost >= 2.9f -> 650
+                boost >= 1.9f -> 400
+                boost >= 1.4f -> 200
+                else -> 0
+            }
+            enhancer.setTargetGain(targetGainMb)
+            enhancer.enabled = targetGainMb > 0
+        }
+    }
+
+    private fun releaseLoudnessEnhancer() {
+        loudnessEnhancer?.let { enhancer ->
+            runCatching { enhancer.enabled = false }
+            runCatching { enhancer.release() }
+        }
+        loudnessEnhancer = null
+    }
+
     fun setSubtitleDisplayMode(mode: SubtitleDisplayMode) {
         prefs.saveSubtitleDisplayMode(mode)
         _uiState.update { it.copy(subtitleDisplayMode = mode) }
+    }
+
+    fun setPrimarySubtitleSizeSp(sizeSp: Float) {
+        val clamped = sizeSp.coerceIn(14f, 36f)
+        prefs.savePrimarySubtitleSizeSp(clamped)
+        _uiState.update { it.copy(primarySubtitleSizeSp = clamped) }
+    }
+
+    fun setSecondarySubtitleSizeSp(sizeSp: Float) {
+        val clamped = sizeSp.coerceIn(12f, 28f)
+        prefs.saveSecondarySubtitleSizeSp(clamped)
+        _uiState.update { it.copy(secondarySubtitleSizeSp = clamped) }
+    }
+
+    fun applySubtitleSizePreset(primarySp: Float, secondarySp: Float) {
+        val clampedPrimary = primarySp.coerceIn(14f, 36f)
+        val clampedSecondary = secondarySp.coerceIn(12f, 28f)
+        prefs.savePrimarySubtitleSizeSp(clampedPrimary)
+        prefs.saveSecondarySubtitleSizeSp(clampedSecondary)
+        _uiState.update {
+            it.copy(
+                primarySubtitleSizeSp = clampedPrimary,
+                secondarySubtitleSizeSp = clampedSecondary
+            )
+        }
     }
 
     fun cycleSubtitleDisplayMode() {
@@ -705,6 +828,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         tickerJob?.cancel()
         recordingTimerJob?.cancel()
         shadowingRecorder.release()
+        releaseLoudnessEnhancer()
         exoPlayer.removeListener(playerListener)
         exoPlayer.release()
         super.onCleared()

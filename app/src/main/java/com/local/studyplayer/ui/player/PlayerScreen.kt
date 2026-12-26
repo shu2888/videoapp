@@ -30,8 +30,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
@@ -253,6 +255,10 @@ fun PlayerScreen(
         MoreSettingsSheet(
             uiState = uiState,
             onSelectSubtitleMode = viewModel::setSubtitleDisplayMode,
+            onSelectVolumeBoost = viewModel::setVolumeBoost,
+            onChangePrimarySubtitleSize = viewModel::setPrimarySubtitleSizeSp,
+            onChangeSecondarySubtitleSize = viewModel::setSecondarySubtitleSizeSp,
+            onSelectSubtitleSizePreset = viewModel::applySubtitleSizePreset,
             onSelectSpeed = viewModel::setPlaybackSpeed,
             onAdjustOffset = viewModel::adjustSubtitleOffset,
             onResetOffset = viewModel::resetSubtitleOffset,
@@ -449,7 +455,8 @@ private fun PortraitStudyPlayerLayout(
                         onPrevVideo = viewModel::playPreviousInPlaylist,
                         onNextVideo = viewModel::playNextInPlaylist,
                         onToggleFullscreen = onToggleFullscreen,
-                        onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode
+                        onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode,
+                        onCycleVolumeBoost = viewModel::cycleVolumeBoost
                     )
                 }
             }
@@ -602,29 +609,34 @@ private fun BilingualSubtitleStage(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp)
             ) {
                 if (primaryText.isNotBlank()) {
+                    val primarySize = uiState.primarySubtitleSizeSp
                     Text(
                         text = primaryText,
                         color = Color.White,
-                        fontSize = 23.sp,
+                        fontSize = primarySize.sp,
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
-                        lineHeight = 32.sp
+                        lineHeight = (primarySize * 1.38f).sp
                     )
                 }
                 if (secondaryText.isNotBlank()) {
                     if (primaryText.isNotBlank()) {
                         Spacer(modifier = Modifier.height(14.dp))
                     }
+                    val secondarySize = uiState.secondarySubtitleSizeSp
                     Text(
                         text = secondaryText,
                         color = AppColors.TextSecondary,
-                        fontSize = 17.sp,
+                        fontSize = secondarySize.sp,
                         fontWeight = FontWeight.Normal,
                         textAlign = TextAlign.Center,
-                        lineHeight = 25.sp
+                        lineHeight = (secondarySize * 1.44f).sp
                     )
                 }
             }
@@ -685,7 +697,8 @@ private fun VideoControlsOverlay(
     onPrevVideo: () -> Unit,
     onNextVideo: () -> Unit,
     onToggleFullscreen: () -> Unit,
-    onCycleSubtitleMode: () -> Unit
+    onCycleSubtitleMode: () -> Unit,
+    onCycleVolumeBoost: () -> Unit
 ) {
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPos by remember { mutableFloatStateOf(0f) }
@@ -723,6 +736,20 @@ private fun VideoControlsOverlay(
                     )
                 }
             }
+
+            // Quick volume boost pill
+            Text(
+                text = "音量 ${(uiState.volumeBoost * 100).toInt()}%",
+                color = if (uiState.volumeBoost > 1.05f) AppColors.SubtitleTag else Color.White,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable(onClick = onCycleVolumeBoost)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+
+            Spacer(modifier = Modifier.width(6.dp))
 
             // Quick subtitle mode pill
             Text(
@@ -1070,21 +1097,25 @@ private fun FullscreenPlayerLayout(
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 if (displayPrimary.isNotBlank()) {
+                    val fsPrimary = (uiState.primarySubtitleSizeSp * 0.85f).coerceIn(13f, 32f)
                     Text(
                         text = displayPrimary,
                         color = Color.White,
-                        fontSize = 19.sp,
+                        fontSize = fsPrimary.sp,
                         fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        lineHeight = (fsPrimary * 1.35f).sp
                     )
                 }
                 if (displaySecondary.isNotBlank()) {
                     Spacer(modifier = Modifier.height(4.dp))
+                    val fsSecondary = (uiState.secondarySubtitleSizeSp * 0.88f).coerceIn(11f, 26f)
                     Text(
                         text = displaySecondary,
                         color = Color(0xFFD0D0D8),
-                        fontSize = 15.sp,
-                        textAlign = TextAlign.Center
+                        fontSize = fsSecondary.sp,
+                        textAlign = TextAlign.Center,
+                        lineHeight = (fsSecondary * 1.38f).sp
                     )
                 }
             }
@@ -1105,7 +1136,8 @@ private fun FullscreenPlayerLayout(
                 onPrevVideo = viewModel::playPreviousInPlaylist,
                 onNextVideo = viewModel::playNextInPlaylist,
                 onToggleFullscreen = onExitFullscreen,
-                onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode
+                onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode,
+                onCycleVolumeBoost = viewModel::cycleVolumeBoost
             )
         }
     }

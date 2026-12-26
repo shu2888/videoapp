@@ -116,7 +116,34 @@ class PreferencesStore(context: Context) {
         prefs.edit().putFloat(KEY_PLAYBACK_SPEED, speed.coerceIn(0.5f, 2.0f)).apply()
     }
 
+    fun getVolumeBoost(): Float {
+        return prefs.getFloat(KEY_VOLUME_BOOST, 2.0f).coerceIn(1.0f, 4.0f)
+    }
+
+    fun saveVolumeBoost(boost: Float) {
+        prefs.edit().putFloat(KEY_VOLUME_BOOST, boost.coerceIn(1.0f, 4.0f)).apply()
+    }
+
+    fun getPrimarySubtitleSizeSp(): Float {
+        return prefs.getFloat(KEY_PRIMARY_SUB_SIZE, DEFAULT_PRIMARY_SUB_SIZE_SP).coerceIn(14f, 36f)
+    }
+
+    fun savePrimarySubtitleSizeSp(sizeSp: Float) {
+        prefs.edit().putFloat(KEY_PRIMARY_SUB_SIZE, sizeSp.coerceIn(14f, 36f)).apply()
+    }
+
+    fun getSecondarySubtitleSizeSp(): Float {
+        return prefs.getFloat(KEY_SECONDARY_SUB_SIZE, DEFAULT_SECONDARY_SUB_SIZE_SP).coerceIn(12f, 28f)
+    }
+
+    fun saveSecondarySubtitleSizeSp(sizeSp: Float) {
+        prefs.edit().putFloat(KEY_SECONDARY_SUB_SIZE, sizeSp.coerceIn(12f, 28f)).apply()
+    }
+
     companion object {
+        const val DEFAULT_PRIMARY_SUB_SIZE_SP = 23f
+        const val DEFAULT_SECONDARY_SUB_SIZE_SP = 17f
+
         private const val PREFS_NAME = "local_study_player_prefs"
         private const val KEY_SAF_FOLDERS = "saf_folders"
         private const val KEY_FAVORITE_VIDEOS = "favorite_videos"
@@ -124,5 +151,8 @@ class PreferencesStore(context: Context) {
         private const val KEY_BOOKMARK_CUES_PREFIX = "cues_"
         private const val KEY_SUBTITLE_MODE = "subtitle_mode"
         private const val KEY_PLAYBACK_SPEED = "playback_speed"
+        private const val KEY_VOLUME_BOOST = "volume_boost"
+        private const val KEY_PRIMARY_SUB_SIZE = "primary_sub_size_sp"
+        private const val KEY_SECONDARY_SUB_SIZE = "secondary_sub_size_sp"
     }
 }
