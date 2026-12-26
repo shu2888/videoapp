@@ -1,0 +1,128 @@
+package com.local.studyplayer.data.storage
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.local.studyplayer.data.model.SavedSafFolder
+import com.local.studyplayer.data.model.SubtitleDisplayMode
+import org.json.JSONArray
+import org.json.JSONObject
+
+class PreferencesStore(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun getSavedSafFolders(): List<SavedSafFolder> {
+        val raw = prefs.getString(KEY_SAF_FOLDERS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val uri = obj.optString("uri")
+                    val name = obj.optString("name")
+                    val addedAt = obj.optLong("addedAt", 0L)
+                    if (uri.isNotBlank()) {
+                        add(SavedSafFolder(uriString = uri, displayName = name.ifBlank { "本地目录" }, addedAtMs = addedAt))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addSafFolder(folder: SavedSafFolder) {
+        val existing = getSavedSafFolders().filterNot { it.uriString == folder.uriString }
+        saveSafFolders(listOf(folder) + existing)
+    }
+
+    fun removeSafFolder(uriString: String) {
+        val updated = getSavedSafFolders().filterNot { it.uriString == uriString }
+        saveSafFolders(updated)
+    }
+
+    private fun saveSafFolders(folders: List<SavedSafFolder>) {
+        val arr = JSONArray()
+        folders.forEach { folder ->
+            arr.put(
+                JSONObject().apply {
+                    put("uri", folder.uriString)
+                    put("name", folder.displayName)
+                    put("addedAt", folder.addedAtMs)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_SAF_FOLDERS, arr.toString()).apply()
+    }
+
+    fun getFavoriteVideoIds(): Set<String> {
+        return prefs.getStringSet(KEY_FAVORITE_VIDEOS, emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun toggleFavoriteVideo(videoId: String): Boolean {
+        val current = getFavoriteVideoIds().toMutableSet()
+        val nowFavorite = if (videoId in current) {
+            current.remove(videoId)
+            false
+        } else {
+            current.add(videoId)
+            true
+        }
+        prefs.edit().putStringSet(KEY_FAVORITE_VIDEOS, current).apply()
+        return nowFavorite
+    }
+
+    fun getPlaybackPosition(videoId: String): Long {
+        return prefs.getLong("$KEY_POS_PREFIX${videoId.hashCode()}", 0L)
+    }
+
+    fun savePlaybackPosition(videoId: String, positionMs: Long) {
+        prefs.edit().putLong("$KEY_POS_PREFIX${videoId.hashCode()}", positionMs.coerceAtLeast(0L)).apply()
+    }
+
+    fun getBookmarkedCueIndices(videoId: String): Set<Int> {
+        val raw = prefs.getStringSet("$KEY_BOOKMARK_CUES_PREFIX${videoId.hashCode()}", emptySet())
+            ?: return emptySet()
+        return raw.mapNotNull { it.toIntOrNull() }.toSet()
+    }
+
+    fun toggleBookmarkedCue(videoId: String, cueIndex: Int): Set<Int> {
+        val current = getBookmarkedCueIndices(videoId).toMutableSet()
+        if (cueIndex in current) current.remove(cueIndex) else current.add(cueIndex)
+        prefs.edit()
+            .putStringSet(
+                "$KEY_BOOKMARK_CUES_PREFIX${videoId.hashCode()}",
+                current.map { it.toString() }.toSet()
+            )
+            .apply()
+        return current
+    }
+
+    fun getSubtitleDisplayMode(): SubtitleDisplayMode {
+        val name = prefs.getString(KEY_SUBTITLE_MODE, SubtitleDisplayMode.BILINGUAL.name)
+        return SubtitleDisplayMode.entries.firstOrNull { it.name == name } ?: SubtitleDisplayMode.BILINGUAL
+    }
+
+    fun saveSubtitleDisplayMode(mode: SubtitleDisplayMode) {
+        prefs.edit().putString(KEY_SUBTITLE_MODE, mode.name).apply()
+    }
+
+    fun getPlaybackSpeed(): Float {
+        return prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f)
+    }
+
+    fun savePlaybackSpeed(speed: Float) {
+        prefs.edit().putFloat(KEY_PLAYBACK_SPEED, speed.coerceIn(0.5f, 2.0f)).apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "local_study_player_prefs"
+        private const val KEY_SAF_FOLDERS = "saf_folders"
+        private const val KEY_FAVORITE_VIDEOS = "favorite_videos"
+        private const val KEY_POS_PREFIX = "pos_"
+        private const val KEY_BOOKMARK_CUES_PREFIX = "cues_"
+        private const val KEY_SUBTITLE_MODE = "subtitle_mode"
+        private const val KEY_PLAYBACK_SPEED = "playback_speed"
+    }
+}

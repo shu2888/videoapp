@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#16161A"
+        android:pathData="M0,0h108v108h-108z" />
+    <!-- Subtle inner card -->
+    <path
+        android:fillColor="#23232A"
+        android:pathData="M26,28L82,28A8,8 0,0 1,90 36L90,62A8,8 0,0 1,82 70L26,70A8,8 0,0 1,18 62L18,36A8,8 0,0 1,26 28Z" />
+    <!-- Play triangle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M47,40L66,49L47,58Z" />
+    <!-- Bilingual subtitle lines underneath -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,78L78,78A2,2 0,0 1,78 82L30,82A2,2 0,0 1,30 78Z" />
+    <path
+        android:fillColor="#8C8C96"
+        android:pathData="M38,86L70,86A1.8,1.8 0,0 1,70 89.6L38,89.6A1.8,1.8 0,0 1,38 86Z" />
+</vector>

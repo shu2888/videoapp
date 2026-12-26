@@ -1,0 +1,712 @@
+package com.local.studyplayer.ui.player
+
+import android.app.Application
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import com.local.studyplayer.StudyPlayerApp
+import com.local.studyplayer.data.media.ShadowingRecorder
+import com.local.studyplayer.data.model.EmbeddedSubtitleTrack
+import com.local.studyplayer.data.model.SubtitleCue
+import com.local.studyplayer.data.model.SubtitleDisplayMode
+import com.local.studyplayer.data.model.VideoItem
+import com.local.studyplayer.data.subtitle.SubtitleParser
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+enum class ActiveStudyPanel {
+    NONE,
+    SENTENCE_STUDY,
+    SHADOWING
+}
+
+data class PlayerUiState(
+    val video: VideoItem? = null,
+    val playlist: List<VideoItem> = emptyList(),
+    val currentIndexInPlaylist: Int = -1,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val currentPositionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
+    val isFavorite: Boolean = false,
+
+    // Subtitles
+    val externalCues: List<SubtitleCue> = emptyList(),
+    val subtitleSourceLabel: String = "",
+    val activeCueIndex: Int = -1,
+    val lastValidCueIndex: Int = -1,
+    val liveEmbeddedPrimary: String = "",
+    val liveEmbeddedSecondary: String = "",
+    val embeddedTracks: List<EmbeddedSubtitleTrack> = emptyList(),
+    val subtitleDisplayMode: SubtitleDisplayMode = SubtitleDisplayMode.BILINGUAL,
+    val subtitleOffsetMs: Long = 0L,
+    val bookmarkedCueIndices: Set<Int> = emptySet(),
+
+    // Study modes
+    val activePanel: ActiveStudyPanel = ActiveStudyPanel.NONE,
+    val isSingleSentenceLoop: Boolean = false,
+    val autoPauseAfterSentence: Boolean = false,
+
+    // Shadowing state
+    val isRecording: Boolean = false,
+    val recordingElapsedMs: Long = 0L,
+    val isPlayingShadowing: Boolean = false,
+    val hasShadowingRecording: Boolean = false,
+
+    // Transient feedback
+    val statusMessage: String? = null
+) {
+    val activeExternalCue: SubtitleCue?
+        get() = externalCues.getOrNull(activeCueIndex)
+
+    val focusCueForStudy: SubtitleCue?
+        get() = externalCues.getOrNull(activeCueIndex)
+            ?: externalCues.getOrNull(lastValidCueIndex)
+            ?: externalCues.firstOrNull()
+
+    val hasExternalSubtitles: Boolean
+        get() = externalCues.isNotEmpty()
+}
+
+@OptIn(UnstableApi::class)
+class PlayerViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as StudyPlayerApp
+    private val repository = app.videoRepository
+    private val prefs = app.preferencesStore
+    private val shadowingRecorder = ShadowingRecorder(application)
+
+    val exoPlayer: ExoPlayer = ExoPlayer.Builder(application).build()
+
+    private val _uiState = MutableStateFlow(
+        PlayerUiState(
+            subtitleDisplayMode = prefs.getSubtitleDisplayMode(),
+            playbackSpeed = prefs.getPlaybackSpeed()
+        )
+    )
+    val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+
+    private var tickerJob: Job? = null
+    private var recordingTimerJob: Job? = null
+    private var messageClearJob: Job? = null
+
+    // One-shot clip playback boundary (used by Shadowing "听原音" and "原音+跟读")
+    private var singleClipEndMs: Long? = null
+    private var playRecordingAfterClip: Boolean = false
+    private var lastAutoPausedCueIndex: Int = -1
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _uiState.update { it.copy(isPlaying = isPlaying) }
+            if (!isPlaying) {
+                persistCurrentPosition()
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+            _uiState.update {
+                it.copy(
+                    isBuffering = playbackState == Player.STATE_BUFFERING,
+                    durationMs = dur ?: it.durationMs
+                )
+            }
+            if (playbackState == Player.STATE_ENDED) {
+                val state = _uiState.value
+                if (state.isSingleSentenceLoop && state.focusCueForStudy != null) {
+                    seekToCue(state.focusCueForStudy!!, autoPlay = true)
+                }
+            }
+        }
+
+        override fun onCues(cueGroup: CueGroup) {
+            if (_uiState.value.hasExternalSubtitles) return
+            val combined = cueGroup.cues
+                .mapNotNull { it.text?.toString()?.trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString("\n")
+            if (combined.isBlank()) {
+                _uiState.update { it.copy(liveEmbeddedPrimary = "", liveEmbeddedSecondary = "") }
+            } else {
+                val (primary, secondary) = SubtitleParser.splitBilingualLines(combined)
+                _uiState.update {
+                    it.copy(
+                        liveEmbeddedPrimary = primary,
+                        liveEmbeddedSecondary = secondary
+                    )
+                }
+            }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            val embedded = mutableListOf<EmbeddedSubtitleTrack>()
+            tracks.groups.forEachIndexed { groupIdx, group ->
+                if (group.type == C.TRACK_TYPE_TEXT) {
+                    for (trackIdx in 0 until group.length) {
+                        val format = group.getTrackFormat(trackIdx)
+                        val lang = format.language
+                        val label = buildString {
+                            if (!format.label.isNullOrBlank()) {
+                                append(format.label)
+                            } else if (!lang.isNullOrBlank()) {
+                                append("内嵌字幕 (${lang.uppercase()})")
+                            } else {
+                                append("内嵌字幕 #${embedded.size + 1}")
+                            }
+                        }
+                        embedded.add(
+                            EmbeddedSubtitleTrack(
+                                groupIndex = groupIdx,
+                                trackIndex = trackIdx,
+                                label = label,
+                                language = lang,
+                                isSelected = group.isTrackSelected(trackIdx)
+                            )
+                        )
+                    }
+                }
+            }
+            _uiState.update { state ->
+                val label = if (state.externalCues.isEmpty() && embedded.isNotEmpty()) {
+                    "内嵌字幕"
+                } else {
+                    state.subtitleSourceLabel
+                }
+                state.copy(embeddedTracks = embedded, subtitleSourceLabel = label)
+            }
+        }
+    }
+
+    init {
+        exoPlayer.addListener(playerListener)
+        exoPlayer.playbackParameters = PlaybackParameters(_uiState.value.playbackSpeed)
+        startPositionTicker()
+    }
+
+    fun openVideo(video: VideoItem, playlist: List<VideoItem>) {
+        persistCurrentPosition()
+        stopShadowingIfActive()
+        singleClipEndMs = null
+        playRecordingAfterClip = false
+        lastAutoPausedCueIndex = -1
+
+        val index = playlist.indexOfFirst { it.id == video.id }
+        val isFav = video.id in prefs.getFavoriteVideoIds()
+        val savedPos = prefs.getPlaybackPosition(video.id)
+        val bookmarks = prefs.getBookmarkedCueIndices(video.id)
+
+        _uiState.update {
+            it.copy(
+                video = video,
+                playlist = playlist,
+                currentIndexInPlaylist = index,
+                isFavorite = isFav,
+                currentPositionMs = savedPos,
+                durationMs = video.durationMs,
+                externalCues = emptyList(),
+                subtitleSourceLabel = "",
+                activeCueIndex = -1,
+                lastValidCueIndex = -1,
+                liveEmbeddedPrimary = "",
+                liveEmbeddedSecondary = "",
+                embeddedTracks = emptyList(),
+                subtitleOffsetMs = 0L,
+                bookmarkedCueIndices = bookmarks,
+                isSingleSentenceLoop = false,
+                hasShadowingRecording = shadowingRecorder.hasRecording
+            )
+        }
+
+        val mediaItem = MediaItem.fromUri(video.uri)
+        exoPlayer.setMediaItem(mediaItem)
+        exoPlayer.prepare()
+        if (savedPos > 2000L && (video.durationMs <= 0L || savedPos < video.durationMs - 3000L)) {
+            exoPlayer.seekTo(savedPos)
+        }
+        exoPlayer.playbackParameters = PlaybackParameters(_uiState.value.playbackSpeed)
+        exoPlayer.playWhenReady = true
+
+        // Auto-load matched sidecar subtitle if available
+        video.matchedSubtitle?.let { attachment ->
+            viewModelScope.launch {
+                val cues = repository.loadSubtitleCues(attachment)
+                if (cues.isNotEmpty() && _uiState.value.video?.id == video.id) {
+                    val label = if (attachment.secondaryName != null) {
+                        "双外挂字幕"
+                    } else {
+                        attachment.primaryName
+                    }
+                    _uiState.update {
+                        it.copy(
+                            externalCues = cues,
+                            subtitleSourceLabel = label
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun playNextInPlaylist() {
+        val state = _uiState.value
+        val nextIndex = state.currentIndexInPlaylist + 1
+        if (nextIndex in state.playlist.indices) {
+            openVideo(state.playlist[nextIndex], state.playlist)
+        } else {
+            showMessage("已经是本目录最后一个视频")
+        }
+    }
+
+    fun playPreviousInPlaylist() {
+        val state = _uiState.value
+        val prevIndex = state.currentIndexInPlaylist - 1
+        if (prevIndex in state.playlist.indices) {
+            openVideo(state.playlist[prevIndex], state.playlist)
+        } else {
+            showMessage("已经是本目录第一个视频")
+        }
+    }
+
+    fun loadExternalSubtitleUri(uri: Uri) {
+        viewModelScope.launch {
+            val (fileName, cues) = repository.loadSubtitleFromUri(uri)
+            if (cues.isEmpty()) {
+                showMessage("未解析到有效字幕内容（支持 .srt / .vtt / .ass）")
+            } else {
+                _uiState.update {
+                    it.copy(
+                        externalCues = cues,
+                        subtitleSourceLabel = fileName,
+                        subtitleOffsetMs = 0L,
+                        liveEmbeddedPrimary = "",
+                        liveEmbeddedSecondary = ""
+                    )
+                }
+                showMessage("已加载字幕：${cues.size} 句")
+            }
+        }
+    }
+
+    fun selectEmbeddedTrack(track: EmbeddedSubtitleTrack?) {
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+        if (track == null) {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            exoPlayer.trackSelectionParameters = builder.build()
+            _uiState.update { it.copy(liveEmbeddedPrimary = "", liveEmbeddedSecondary = "") }
+            showMessage("已关闭内嵌字幕轨")
+            return
+        }
+        val group = exoPlayer.currentTracks.groups.getOrNull(track.groupIndex) ?: return
+        builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        builder.setOverrideForType(
+            TrackSelectionOverride(group.mediaTrackGroup, listOf(track.trackIndex))
+        )
+        exoPlayer.trackSelectionParameters = builder.build()
+        // Clear external cues if user explicitly switches to an embedded track
+        _uiState.update {
+            it.copy(
+                externalCues = emptyList(),
+                subtitleSourceLabel = track.label,
+                activeCueIndex = -1,
+                lastValidCueIndex = -1
+            )
+        }
+        showMessage("已切换至：${track.label}")
+    }
+
+    fun togglePlayPause() {
+        stopShadowingPlaybackOnly()
+        singleClipEndMs = null
+        playRecordingAfterClip = false
+        if (exoPlayer.isPlaying) {
+            exoPlayer.pause()
+        } else {
+            if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                exoPlayer.seekTo(0L)
+            }
+            exoPlayer.play()
+        }
+    }
+
+    fun pauseForBackground() {
+        persistCurrentPosition()
+        if (exoPlayer.isPlaying) {
+            exoPlayer.pause()
+        }
+        stopShadowingIfActive()
+    }
+
+    fun seekTo(positionMs: Long) {
+        singleClipEndMs = null
+        playRecordingAfterClip = false
+        lastAutoPausedCueIndex = -1
+        val clamped = positionMs.coerceIn(0L, _uiState.value.durationMs.coerceAtLeast(positionMs))
+        exoPlayer.seekTo(clamped)
+        _uiState.update { it.copy(currentPositionMs = clamped) }
+    }
+
+    fun seekRelative(deltaMs: Long) {
+        seekTo(exoPlayer.currentPosition + deltaMs)
+    }
+
+    fun restartCurrentSentenceOrVideo() {
+        val cue = _uiState.value.focusCueForStudy
+        if (cue != null) {
+            seekToCue(cue, autoPlay = true)
+            showMessage("重播当前句")
+        } else {
+            seekTo(0L)
+            exoPlayer.play()
+            showMessage("从头播放")
+        }
+    }
+
+    fun seekToCue(cue: SubtitleCue, autoPlay: Boolean = true) {
+        stopShadowingPlaybackOnly()
+        singleClipEndMs = null
+        playRecordingAfterClip = false
+        lastAutoPausedCueIndex = -1
+        val targetMs = (cue.startMs - _uiState.value.subtitleOffsetMs).coerceAtLeast(0L)
+        exoPlayer.seekTo(targetMs)
+        _uiState.update {
+            it.copy(
+                currentPositionMs = targetMs,
+                activeCueIndex = cue.index,
+                lastValidCueIndex = cue.index
+            )
+        }
+        if (autoPlay) {
+            exoPlayer.play()
+        }
+    }
+
+    fun previousSentence() {
+        val state = _uiState.value
+        if (state.externalCues.isEmpty()) {
+            seekRelative(-5_000L)
+            return
+        }
+        val currentIdx = if (state.activeCueIndex >= 0) {
+            state.activeCueIndex
+        } else {
+            SubtitleParser.findNearestCueIndex(state.externalCues, state.currentPositionMs, state.subtitleOffsetMs)
+        }
+        val targetIdx = (currentIdx - 1).coerceAtLeast(0)
+        seekToCue(state.externalCues[targetIdx], autoPlay = true)
+    }
+
+    fun nextSentence() {
+        val state = _uiState.value
+        if (state.externalCues.isEmpty()) {
+            seekRelative(5_000L)
+            return
+        }
+        val currentIdx = if (state.activeCueIndex >= 0) {
+            state.activeCueIndex
+        } else {
+            SubtitleParser.findNearestCueIndex(state.externalCues, state.currentPositionMs, state.subtitleOffsetMs)
+        }
+        val targetIdx = (currentIdx + 1).coerceAtMost(state.externalCues.lastIndex)
+        seekToCue(state.externalCues[targetIdx], autoPlay = true)
+    }
+
+    fun replayCurrentSentence() {
+        val cue = _uiState.value.focusCueForStudy
+        if (cue != null) {
+            seekToCue(cue, autoPlay = true)
+        } else {
+            seekRelative(-3_000L)
+            exoPlayer.play()
+        }
+    }
+
+    fun toggleSingleSentenceLoop() {
+        val next = !_uiState.value.isSingleSentenceLoop
+        _uiState.update {
+            it.copy(
+                isSingleSentenceLoop = next,
+                autoPauseAfterSentence = if (next) false else it.autoPauseAfterSentence
+            )
+        }
+        if (next) {
+            val cue = _uiState.value.focusCueForStudy
+            if (cue != null) {
+                seekToCue(cue, autoPlay = true)
+                showMessage("已开启单句循环")
+            } else {
+                showMessage("需加载外挂字幕后才能单句循环")
+                _uiState.update { it.copy(isSingleSentenceLoop = false) }
+            }
+        } else {
+            showMessage("已关闭单句循环")
+        }
+    }
+
+    fun toggleAutoPauseAfterSentence() {
+        val next = !_uiState.value.autoPauseAfterSentence
+        lastAutoPausedCueIndex = -1
+        _uiState.update {
+            it.copy(
+                autoPauseAfterSentence = next,
+                isSingleSentenceLoop = if (next) false else it.isSingleSentenceLoop
+            )
+        }
+        showMessage(if (next) "已开启句末自动暂停" else "已关闭句末自动暂停")
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        exoPlayer.playbackParameters = PlaybackParameters(clamped)
+        prefs.savePlaybackSpeed(clamped)
+        _uiState.update { it.copy(playbackSpeed = clamped) }
+    }
+
+    fun setSubtitleDisplayMode(mode: SubtitleDisplayMode) {
+        prefs.saveSubtitleDisplayMode(mode)
+        _uiState.update { it.copy(subtitleDisplayMode = mode) }
+    }
+
+    fun cycleSubtitleDisplayMode() {
+        val next = _uiState.value.subtitleDisplayMode.next()
+        setSubtitleDisplayMode(next)
+        showMessage("字幕模式：${next.label}")
+    }
+
+    fun adjustSubtitleOffset(deltaMs: Long) {
+        _uiState.update { it.copy(subtitleOffsetMs = it.subtitleOffsetMs + deltaMs) }
+    }
+
+    fun resetSubtitleOffset() {
+        _uiState.update { it.copy(subtitleOffsetMs = 0L) }
+    }
+
+    fun toggleFavorite() {
+        val video = _uiState.value.video ?: return
+        val nowFav = prefs.toggleFavoriteVideo(video.id)
+        _uiState.update { it.copy(isFavorite = nowFav) }
+        showMessage(if (nowFav) "已收藏该视频" else "已取消收藏")
+    }
+
+    fun toggleCueBookmark(cueIndex: Int) {
+        val video = _uiState.value.video ?: return
+        val updated = prefs.toggleBookmarkedCue(video.id, cueIndex)
+        _uiState.update { it.copy(bookmarkedCueIndices = updated) }
+    }
+
+    fun toggleStudyPanel(panel: ActiveStudyPanel) {
+        val next = if (_uiState.value.activePanel == panel) ActiveStudyPanel.NONE else panel
+        if (next != ActiveStudyPanel.SHADOWING) {
+            stopShadowingIfActive()
+        }
+        _uiState.update { it.copy(activePanel = next) }
+    }
+
+    // --- Shadowing (跟读复读) controls ---
+
+    fun playOriginalCueForShadowing(playUserRecordingAfter: Boolean = false) {
+        stopShadowingIfActive()
+        val cue = _uiState.value.focusCueForStudy
+        if (cue != null) {
+            val start = (cue.startMs - _uiState.value.subtitleOffsetMs).coerceAtLeast(0L)
+            val end = (cue.endMs - _uiState.value.subtitleOffsetMs).coerceAtLeast(start + 300L)
+            singleClipEndMs = end
+            playRecordingAfterClip = playUserRecordingAfter
+            exoPlayer.seekTo(start)
+            exoPlayer.play()
+        } else {
+            // Fallback: play last 4 seconds
+            val now = exoPlayer.currentPosition
+            val start = (now - 4000L).coerceAtLeast(0L)
+            singleClipEndMs = now.coerceAtLeast(start + 2000L)
+            playRecordingAfterClip = playUserRecordingAfter
+            exoPlayer.seekTo(start)
+            exoPlayer.play()
+        }
+    }
+
+    fun startShadowingRecording() {
+        singleClipEndMs = null
+        playRecordingAfterClip = false
+        if (exoPlayer.isPlaying) exoPlayer.pause()
+
+        val result = shadowingRecorder.startRecording()
+        if (result.isFailure) {
+            showMessage("启动录音失败：${result.exceptionOrNull()?.localizedMessage ?: "请检查麦克风权限"}")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isRecording = true,
+                recordingElapsedMs = 0L,
+                isPlayingShadowing = false
+            )
+        }
+        recordingTimerJob?.cancel()
+        recordingTimerJob = viewModelScope.launch {
+            val startedAt = System.currentTimeMillis()
+            while (isActive) {
+                delay(100L)
+                _uiState.update { it.copy(recordingElapsedMs = System.currentTimeMillis() - startedAt) }
+            }
+        }
+    }
+
+    fun stopShadowingRecording() {
+        recordingTimerJob?.cancel()
+        recordingTimerJob = null
+        val hasFile = shadowingRecorder.stopRecording()
+        _uiState.update {
+            it.copy(
+                isRecording = false,
+                hasShadowingRecording = hasFile
+            )
+        }
+        if (hasFile) {
+            showMessage("跟读录音已保存，可点击「听录音」或「对比」回放")
+        }
+    }
+
+    fun playShadowingRecording() {
+        if (_uiState.value.isRecording) stopShadowingRecording()
+        if (exoPlayer.isPlaying) exoPlayer.pause()
+        singleClipEndMs = null
+        playRecordingAfterClip = false
+
+        val result = shadowingRecorder.playRecording {
+            _uiState.update { it.copy(isPlayingShadowing = false) }
+        }
+        if (result.isFailure) {
+            showMessage("请先点击「跟读录音」录下你的发音")
+            return
+        }
+        _uiState.update { it.copy(isPlayingShadowing = true) }
+    }
+
+    fun stopShadowingPlaybackOnly() {
+        if (_uiState.value.isPlayingShadowing) {
+            shadowingRecorder.stopPlayback()
+            _uiState.update { it.copy(isPlayingShadowing = false) }
+        }
+    }
+
+    private fun stopShadowingIfActive() {
+        if (_uiState.value.isRecording) {
+            recordingTimerJob?.cancel()
+            recordingTimerJob = null
+            shadowingRecorder.stopRecording()
+        }
+        shadowingRecorder.stopPlayback()
+        _uiState.update {
+            it.copy(
+                isRecording = false,
+                isPlayingShadowing = false,
+                hasShadowingRecording = shadowingRecorder.hasRecording
+            )
+        }
+    }
+
+    private fun startPositionTicker() {
+        tickerJob?.cancel()
+        tickerJob = viewModelScope.launch {
+            while (isActive) {
+                delay(80L)
+                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                val state = _uiState.value
+
+                // Check one-shot clip end (for shadowing original clip playback)
+                val clipEnd = singleClipEndMs
+                if (clipEnd != null && exoPlayer.isPlaying && pos >= clipEnd) {
+                    singleClipEndMs = null
+                    exoPlayer.pause()
+                    if (playRecordingAfterClip) {
+                        playRecordingAfterClip = false
+                        playShadowingRecording()
+                    }
+                }
+
+                val cues = state.externalCues
+                val activeIdx = if (cues.isNotEmpty()) {
+                    SubtitleParser.findActiveCueIndex(cues, pos, state.subtitleOffsetMs)
+                } else {
+                    -1
+                }
+
+                // Enforce single sentence loop
+                if (state.isSingleSentenceLoop && exoPlayer.isPlaying && cues.isNotEmpty()) {
+                    val loopCue = state.focusCueForStudy
+                    if (loopCue != null) {
+                        val endBound = (loopCue.endMs - state.subtitleOffsetMs).coerceAtLeast(loopCue.startMs + 200L)
+                        if (pos >= endBound) {
+                            val startBound = (loopCue.startMs - state.subtitleOffsetMs).coerceAtLeast(0L)
+                            exoPlayer.seekTo(startBound)
+                        }
+                    }
+                } else if (state.autoPauseAfterSentence && exoPlayer.isPlaying && cues.isNotEmpty()) {
+                    val prevIdx = state.lastValidCueIndex
+                    val prevCue = cues.getOrNull(prevIdx)
+                    if (prevCue != null && prevIdx != lastAutoPausedCueIndex) {
+                        val endBound = (prevCue.endMs - state.subtitleOffsetMs).coerceAtLeast(prevCue.startMs + 200L)
+                        if (pos >= endBound) {
+                            lastAutoPausedCueIndex = prevIdx
+                            exoPlayer.pause()
+                        }
+                    }
+                }
+
+                _uiState.update { current ->
+                    current.copy(
+                        currentPositionMs = pos,
+                        durationMs = dur ?: current.durationMs,
+                        activeCueIndex = activeIdx,
+                        lastValidCueIndex = if (activeIdx >= 0) activeIdx else current.lastValidCueIndex
+                    )
+                }
+            }
+        }
+    }
+
+    private fun persistCurrentPosition() {
+        val video = _uiState.value.video ?: return
+        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        if (pos > 0L) {
+            prefs.savePlaybackPosition(video.id, pos)
+        }
+    }
+
+    fun showMessage(msg: String) {
+        _uiState.update { it.copy(statusMessage = msg) }
+        messageClearJob?.cancel()
+        messageClearJob = viewModelScope.launch {
+            delay(2200L)
+            _uiState.update { it.copy(statusMessage = null) }
+        }
+    }
+
+    override fun onCleared() {
+        persistCurrentPosition()
+        tickerJob?.cancel()
+        recordingTimerJob?.cancel()
+        shadowingRecorder.release()
+        exoPlayer.removeListener(playerListener)
+        exoPlayer.release()
+        super.onCleared()
+    }
+}
