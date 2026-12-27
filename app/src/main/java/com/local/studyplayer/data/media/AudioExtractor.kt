@@ -30,7 +30,7 @@ data class AudioChunk(
  */
 object AudioExtractor {
 
-    private const val MAX_CHUNK_DURATION_US = 8L * 60L * 1_000_000L // 8 minutes per chunk
+    const val DEFAULT_MAX_CHUNK_DURATION_MS = 8L * 60L * 1000L // 8 minutes for timestamped Whisper APIs
     private const val MAX_REMUX_BYTES_PER_CHUNK = 16L * 1024L * 1024L // 16 MB safety limit
     private const val MAX_WAV_PCM_BYTES_PER_CHUNK = 15 * 1024 * 1024 // ~7.8 min at 16kHz 16-bit mono
     private const val TARGET_WAV_SAMPLE_RATE = 16000
@@ -38,27 +38,36 @@ object AudioExtractor {
     suspend fun extractAudioChunks(
         context: Context,
         videoUri: Uri,
+        maxChunkDurationMs: Long = DEFAULT_MAX_CHUNK_DURATION_MS,
+        preferWav: Boolean = false,
         onStatus: (String) -> Unit = {}
     ): List<AudioChunk> = withContext(Dispatchers.IO) {
         val workDir = File(context.cacheDir, "ai_audio_chunks").apply {
             if (exists()) deleteRecursively()
             mkdirs()
         }
+        val clampedDurationMs = maxChunkDurationMs.coerceIn(10_000L, DEFAULT_MAX_CHUNK_DURATION_MS)
+        val maxDurationUs = clampedDurationMs * 1000L
+        val maxWavPcmBytes = ((clampedDurationMs * TARGET_WAV_SAMPLE_RATE * 2L) / 1000L)
+            .coerceIn(TARGET_WAV_SAMPLE_RATE * 2L * 10L, MAX_WAV_PCM_BYTES_PER_CHUNK.toLong())
+            .toInt()
 
-        // Try fast lossless M4A remux first (takes < 1s for typical MP4/MOV/M4V)
-        val fastResult = runCatching {
-            onStatus("正在无损提取视频音轨...")
-            extractLosslessM4aChunks(context, videoUri, workDir)
-        }
-        val fastChunks = fastResult.getOrNull()
-        if (!fastChunks.isNullOrEmpty()) {
-            return@withContext fastChunks
+        if (!preferWav) {
+            // Try fast lossless M4A remux first (takes < 1s for typical MP4/MOV/M4V)
+            val fastResult = runCatching {
+                onStatus("正在无损提取视频音轨...")
+                extractLosslessM4aChunks(context, videoUri, workDir, maxDurationUs)
+            }
+            val fastChunks = fastResult.getOrNull()
+            if (!fastChunks.isNullOrEmpty()) {
+                return@withContext fastChunks
+            }
+            workDir.listFiles()?.forEach { it.delete() }
         }
 
-        // Clean any partial files and fall back to universal 16kHz mono WAV decode
-        workDir.listFiles()?.forEach { it.delete() }
-        onStatus("正在转码音频为通用 WAV 格式...")
-        val wavChunks = extractDecodedWavChunks(context, videoUri, workDir)
+        // Universal 16kHz mono WAV decode (preferred for SiliconFlow/SenseVoice & non-AAC tracks)
+        onStatus("正在提取 16kHz 通用 WAV 音频...")
+        val wavChunks = extractDecodedWavChunks(context, videoUri, workDir, maxWavPcmBytes)
         if (wavChunks.isEmpty()) {
             throw IllegalStateException("未能从该视频中提取到可用音轨")
         }
@@ -72,7 +81,8 @@ object AudioExtractor {
     private suspend fun extractLosslessM4aChunks(
         context: Context,
         videoUri: Uri,
-        workDir: File
+        workDir: File,
+        maxChunkDurationUs: Long
     ): List<AudioChunk> {
         val extractor = MediaExtractor()
         val chunks = mutableListOf<AudioChunk>()
@@ -149,7 +159,7 @@ object AudioExtractor {
                 val sampleTimeUs = extractor.sampleTime.coerceAtLeast(0L)
                 if (muxer == null) {
                     startNewChunk(sampleTimeUs)
-                } else if (sampleTimeUs - chunkStartUs >= MAX_CHUNK_DURATION_US ||
+                } else if (sampleTimeUs - chunkStartUs >= maxChunkDurationUs ||
                     chunkBytes + sampleSize >= MAX_REMUX_BYTES_PER_CHUNK
                 ) {
                     finishCurrentChunk()
@@ -181,7 +191,8 @@ object AudioExtractor {
     private suspend fun extractDecodedWavChunks(
         context: Context,
         videoUri: Uri,
-        workDir: File
+        workDir: File,
+        maxWavPcmBytesPerChunk: Int
     ): List<AudioChunk> {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -271,7 +282,7 @@ object AudioExtractor {
                             outBuf.get(raw)
 
                             val downsampled = downsamplePcm16To16kMono(raw, srcSampleRate, srcChannels)
-                            if (pcmAccumulator.size() + downsampled.size >= MAX_WAV_PCM_BYTES_PER_CHUNK) {
+                            if (pcmAccumulator.size() + downsampled.size >= maxWavPcmBytesPerChunk) {
                                 flushWavChunk()
                                 chunkStartMs = currentPtsMs
                             }

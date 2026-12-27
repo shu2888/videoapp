@@ -1,7 +1,10 @@
 package com.local.studyplayer.data.subtitle
 
+import com.local.studyplayer.data.model.AiApiConfig
 import com.local.studyplayer.data.model.SubtitleCue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AiSubtitleGeneratorTest {
@@ -48,6 +51,67 @@ class AiSubtitleGeneratorTest {
         assertEquals("Hello world.", cues[0].primaryText)
         assertEquals(12_200L, cues[1].startMs)
         assertEquals("How are you?", cues[1].primaryText)
+    }
+
+    @Test
+    fun parseTranscriptionResponse_returnsEmptyForSilentJsonAndSplitsCjkSentences() {
+        val silent = AiSubtitleGenerator.parseTranscriptionResponse(
+            responseBody = """{"text": "   "}""",
+            chunkStartOffsetMs = 0L,
+            chunkDurationMs = 25_000L
+        )
+        assertTrue(silent.isEmpty())
+
+        val cjk = AiSubtitleGenerator.parseTranscriptionResponse(
+            responseBody = """{"text": "你好，欢迎回来。今天我们来学习英语！准备好了吗？"}""",
+            chunkStartOffsetMs = 25_000L,
+            chunkDurationMs = 15_000L
+        )
+        assertEquals(3, cjk.size)
+        assertEquals("你好，欢迎回来。", cjk[0].primaryText)
+        assertEquals("今天我们来学习英语！", cjk[1].primaryText)
+        assertEquals("准备好了吗？", cjk[2].primaryText)
+        assertEquals(25_000L, cjk[0].startMs)
+    }
+
+    @Test
+    fun normalizeEndpoint_autoInsertsV1ForBareHostsOnly() {
+        assertEquals(
+            "https://api.siliconflow.cn/v1/audio/transcriptions",
+            AiSubtitleGenerator.normalizeEndpoint("https://api.siliconflow.cn", "audio/transcriptions")
+        )
+        assertEquals(
+            "https://api.siliconflow.cn/v1/audio/transcriptions",
+            AiSubtitleGenerator.normalizeEndpoint("https://api.siliconflow.cn/v1/", "audio/transcriptions")
+        )
+        assertEquals(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            AiSubtitleGenerator.normalizeEndpoint("https://api.groq.com/openai/v1", "audio/transcriptions")
+        )
+        assertEquals(
+            "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+            AiSubtitleGenerator.normalizeEndpoint("https://open.bigmodel.cn/api/paas/v4", "chat/completions")
+        )
+    }
+
+    @Test
+    fun isNonTimestampAsr_distinguishesSiliconFlowFromWhisper() {
+        assertTrue(
+            AiSubtitleGenerator.isNonTimestampAsr(
+                AiApiConfig(
+                    asrBaseUrl = "https://api.siliconflow.cn/v1",
+                    asrModel = "FunAudioLLM/SenseVoiceSmall"
+                )
+            )
+        )
+        assertFalse(
+            AiSubtitleGenerator.isNonTimestampAsr(
+                AiApiConfig(
+                    asrBaseUrl = "https://api.groq.com/openai/v1",
+                    asrModel = "whisper-large-v3-turbo"
+                )
+            )
+        )
     }
 
     @Test

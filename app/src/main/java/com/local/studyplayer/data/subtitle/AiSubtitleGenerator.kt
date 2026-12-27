@@ -29,6 +29,7 @@ object AiSubtitleGenerator {
     private const val TRANSLATION_BATCH_SIZE = 25
     private const val CONNECT_TIMEOUT_MS = 25_000
     private const val READ_TIMEOUT_MS = 180_000
+    private const val NON_TIMESTAMP_ASR_CHUNK_MS = 25_000L
     private val CJK_CHAR_REGEX = Regex("""[\u4E00-\u9FFF]""")
     private val NUMBERED_LINE_REGEX = Regex("""^\s*(?:\[(\d+)]|(\d+)[.)、:：])\s*(.+)$""")
 
@@ -40,14 +41,21 @@ object AiSubtitleGenerator {
     ): List<SubtitleCue> = withContext(Dispatchers.IO) {
         require(config.isConfigured) { "请先配置 OpenAI 兼容接口地址、API Key 和模型名称" }
 
-        val chunks = AudioExtractor.extractAudioChunks(context, videoUri, onStatus = onProgress)
+        val nonTimestampAsr = isNonTimestampAsr(config)
+        val chunks = AudioExtractor.extractAudioChunks(
+            context = context,
+            videoUri = videoUri,
+            maxChunkDurationMs = if (nonTimestampAsr) NON_TIMESTAMP_ASR_CHUNK_MS else AudioExtractor.DEFAULT_MAX_CHUNK_DURATION_MS,
+            preferWav = nonTimestampAsr,
+            onStatus = onProgress
+        )
         try {
             val transcribed = mutableListOf<SubtitleCue>()
             chunks.forEachIndexed { idx, chunk ->
                 coroutineContext.ensureActive()
                 val label = if (chunks.size > 1) "(${idx + 1}/${chunks.size})" else ""
                 onProgress("正在识别语音$label...")
-                val chunkCues = transcribeChunk(chunk, config)
+                val chunkCues = transcribeChunk(chunk, config, nonTimestampAsr)
                 transcribed.addAll(chunkCues)
             }
 
@@ -67,12 +75,28 @@ object AiSubtitleGenerator {
         }
     }
 
+    internal fun isNonTimestampAsr(config: AiApiConfig): Boolean {
+        val url = config.asrBaseUrl.lowercase()
+        val model = config.asrModel.lowercase()
+        if (model.contains("whisper")) return false
+        return url.contains("siliconflow") ||
+            model.contains("sensevoice") ||
+            model.contains("telespeech") ||
+            model.contains("qwen3-asr") ||
+            model.contains("xingchen")
+    }
+
     private suspend fun transcribeChunk(
         chunk: AudioChunk,
-        config: AiApiConfig
+        config: AiApiConfig,
+        nonTimestampAsr: Boolean
     ): List<SubtitleCue> {
         val endpoint = normalizeEndpoint(config.asrBaseUrl, "audio/transcriptions")
-        val formatsToTry = listOf("srt", "verbose_json", "json")
+        val formatsToTry: List<String?> = if (nonTimestampAsr) {
+            listOf(null, "json")
+        } else {
+            listOf("srt", "verbose_json", "json")
+        }
         var lastError: Exception? = null
 
         for (format in formatsToTry) {
@@ -86,12 +110,11 @@ object AiSubtitleGenerator {
                     responseFormat = format,
                     sourceLanguage = config.sourceLanguage
                 )
-                val parsed = parseTranscriptionResponse(
+                return parseTranscriptionResponse(
                     responseBody = body,
                     chunkStartOffsetMs = chunk.startOffsetMs,
                     chunkDurationMs = chunk.durationMs
                 )
-                if (parsed.isNotEmpty()) return parsed
             } catch (e: HttpApiException) {
                 lastError = e
                 // If 401/403/404, don't retry other response_formats — fail immediately with clear error
@@ -203,41 +226,51 @@ object AiSubtitleGenerator {
         apiKey: String,
         model: String,
         chunk: AudioChunk,
-        responseFormat: String,
+        responseFormat: String?,
         sourceLanguage: String
     ): String {
         val boundary = "----LocalStudyPlayerBoundary${System.currentTimeMillis()}"
         val crlf = "\r\n"
+
+        // Pre-build form header and trailer so we can send an exact Content-Length
+        // (strict OpenAI-compatible gateways like SiliconFlow reject Transfer-Encoding: chunked with HTTP 500)
+        val prefixBuilder = StringBuilder()
+        fun appendFormField(name: String, value: String) {
+            prefixBuilder.append("--").append(boundary).append(crlf)
+            prefixBuilder.append("Content-Disposition: form-data; name=\"").append(name).append("\"").append(crlf).append(crlf)
+            prefixBuilder.append(value).append(crlf)
+        }
+
+        appendFormField("model", model)
+        if (!responseFormat.isNullOrBlank()) {
+            appendFormField("response_format", responseFormat)
+        }
+        if (sourceLanguage.isNotBlank() && !sourceLanguage.equals("auto", ignoreCase = true)) {
+            appendFormField("language", sourceLanguage)
+        }
+        prefixBuilder.append("--").append(boundary).append(crlf)
+        prefixBuilder.append("Content-Disposition: form-data; name=\"file\"; filename=\"")
+            .append(chunk.file.name).append("\"").append(crlf)
+        prefixBuilder.append("Content-Type: ").append(chunk.mimeType).append(crlf).append(crlf)
+
+        val prefixBytes = prefixBuilder.toString().toByteArray(StandardCharsets.UTF_8)
+        val suffixBytes = "$crlf--$boundary--$crlf".toByteArray(StandardCharsets.UTF_8)
+        val totalLength = prefixBytes.size.toLong() + chunk.file.length() + suffixBytes.size.toLong()
+
         val conn = (URL(endpointUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
             doOutput = true
-            setChunkedStreamingMode(64 * 1024)
+            setFixedLengthStreamingMode(totalLength)
             setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            setRequestProperty("Accept", "application/json, text/plain, */*")
         }
 
         try {
             BufferedOutputStream(conn.outputStream, 64 * 1024).use { out ->
-                fun writeFormField(name: String, value: String) {
-                    val part = "--$boundary$crlf" +
-                        "Content-Disposition: form-data; name=\"$name\"$crlf$crlf" +
-                        "$value$crlf"
-                    out.write(part.toByteArray(StandardCharsets.UTF_8))
-                }
-
-                writeFormField("model", model)
-                writeFormField("response_format", responseFormat)
-                if (sourceLanguage.isNotBlank() && !sourceLanguage.equals("auto", ignoreCase = true)) {
-                    writeFormField("language", sourceLanguage)
-                }
-
-                val fileHeader = "--$boundary$crlf" +
-                    "Content-Disposition: form-data; name=\"file\"; filename=\"${chunk.file.name}\"$crlf" +
-                    "Content-Type: ${chunk.mimeType}$crlf$crlf"
-                out.write(fileHeader.toByteArray(StandardCharsets.UTF_8))
-
+                out.write(prefixBytes)
                 FileInputStream(chunk.file).use { fis ->
                     val buf = ByteArray(32 * 1024)
                     while (true) {
@@ -246,7 +279,7 @@ object AiSubtitleGenerator {
                         out.write(buf, 0, read)
                     }
                 }
-                out.write("$crlf--$boundary--$crlf".toByteArray(StandardCharsets.UTF_8))
+                out.write(suffixBytes)
                 out.flush()
             }
 
@@ -296,9 +329,13 @@ object AiSubtitleGenerator {
                 }
 
                 // Fallback: plain text without timestamps -> split sentences proportionally across chunk duration
-                val plainText = obj.optString("text", "").trim()
-                if (plainText.isNotBlank()) {
-                    return splitPlainTextIntoTimedCues(plainText, chunkStartOffsetMs, chunkDurationMs)
+                if (obj.has("text")) {
+                    val plainText = obj.optString("text", "").trim()
+                    return if (plainText.isBlank()) {
+                        emptyList()
+                    } else {
+                        splitPlainTextIntoTimedCues(plainText, chunkStartOffsetMs, chunkDurationMs)
+                    }
                 }
             }
         }
@@ -351,7 +388,15 @@ object AiSubtitleGenerator {
     internal fun normalizeEndpoint(baseUrl: String, path: String): String {
         val cleanBase = baseUrl.trim().trimEnd('/')
         val cleanPath = path.trimStart('/')
-        return if (cleanBase.endsWith(cleanPath)) cleanBase else "$cleanBase/$cleanPath"
+        if (cleanBase.endsWith(cleanPath)) return cleanBase
+
+        // Auto-insert /v1 when user entered a bare host origin like https://api.siliconflow.cn
+        val parsedPath = runCatching { java.net.URI(cleanBase).path }.getOrNull().orEmpty()
+        return if (parsedPath.isBlank() || parsedPath == "/") {
+            "$cleanBase/v1/$cleanPath"
+        } else {
+            "$cleanBase/$cleanPath"
+        }
     }
 
     private fun splitPlainTextIntoTimedCues(
@@ -359,18 +404,44 @@ object AiSubtitleGenerator {
         chunkStartOffsetMs: Long,
         chunkDurationMs: Long
     ): List<SubtitleCue> {
-        val sentences = text
-            .split(Regex("(?<=[.!?。！？])\\s+"))
+        val rawSentences = text
+            .split(Regex("(?<=[。！？!?])\\s*|(?<=\\.)\\s+|\\r?\\n+"))
             .map { it.trim() }
             .filter { it.isNotBlank() }
+
+        // Break overly long run-on sentences on commas/semicolons for readable subtitles
+        val sentences = mutableListOf<String>()
+        for (s in rawSentences) {
+            if (s.length <= 85) {
+                sentences.add(s)
+            } else {
+                val clauses = s.split(Regex("(?<=[,，;；])\\s*"))
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                if (clauses.size <= 1) {
+                    sentences.add(s)
+                } else {
+                    val buf = StringBuilder()
+                    for (clause in clauses) {
+                        if (buf.isNotEmpty() && buf.length + clause.length > 75) {
+                            sentences.add(buf.toString().trim())
+                            buf.clear()
+                        }
+                        if (buf.isNotEmpty()) buf.append(' ')
+                        buf.append(clause)
+                    }
+                    if (buf.isNotEmpty()) sentences.add(buf.toString().trim())
+                }
+            }
+        }
         if (sentences.isEmpty()) return emptyList()
 
         val totalChars = sentences.sumOf { it.length }.coerceAtLeast(1)
-        val safeDuration = chunkDurationMs.coerceAtLeast(sentences.size * 1500L)
+        val safeDuration = chunkDurationMs.coerceAtLeast(sentences.size * 1200L)
         var cursorMs = chunkStartOffsetMs
 
         return sentences.mapIndexed { idx, sentence ->
-            val shareMs = (safeDuration * sentence.length / totalChars).coerceAtLeast(1000L)
+            val shareMs = (safeDuration * sentence.length / totalChars).coerceAtLeast(900L)
             val endMs = if (idx == sentences.lastIndex) {
                 maxOf(cursorMs + 800L, chunkStartOffsetMs + safeDuration)
             } else {
