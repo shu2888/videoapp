@@ -52,6 +52,7 @@ fun MoreSettingsSheet(
     onChangePrimarySubtitleSize: (Float) -> Unit,
     onChangeSecondarySubtitleSize: (Float) -> Unit,
     onSelectSubtitleSizePreset: (Float, Float) -> Unit,
+    onChangeFullscreenSubtitlePosition: (Float) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
@@ -68,6 +69,12 @@ fun MoreSettingsSheet(
         Triple("标准", 23f, 17f),
         Triple("大", 27f, 20f),
         Triple("超大", 32f, 23f)
+    )
+    val positionPresets = listOf(
+        "顶部" to 0.08f,
+        "偏上" to 0.22f,
+        "避让原字幕" to 0.72f,
+        "底部" to 0.90f
     )
 
     ModalBottomSheet(
@@ -190,7 +197,55 @@ fun MoreSettingsSheet(
                 }
             }
 
-            // 3. Subtitle Display Mode
+            // 3. Fullscreen Subtitle Vertical Position (avoids overlapping burned-in video subtitles)
+            SectionBlock(
+                title = "全屏翻译字幕位置 (${(uiState.fullscreenSubtitlePosition * 100).roundToInt()}% · 全屏也可直接上下拖动)"
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    positionPresets.forEach { (label, pos) ->
+                        val selected = kotlin.math.abs(uiState.fullscreenSubtitlePosition - pos) < 0.04f
+                        OptionChip(
+                            label = label,
+                            selected = selected,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onChangeFullscreenSubtitlePosition(pos) }
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "顶部",
+                        color = AppColors.TextTertiary,
+                        fontSize = 11.sp,
+                        modifier = Modifier.width(32.dp)
+                    )
+                    Slider(
+                        value = uiState.fullscreenSubtitlePosition,
+                        onValueChange = { onChangeFullscreenSubtitlePosition(it) },
+                        valueRange = 0.04f..0.96f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = AppColors.Accent,
+                            inactiveTrackColor = AppColors.Divider
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "底部",
+                        color = AppColors.TextTertiary,
+                        fontSize = 11.sp,
+                        modifier = Modifier.width(32.dp)
+                    )
+                }
+            }
+
+            // 4. Subtitle Display Mode
             SectionBlock(title = "字幕显示模式") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -66,6 +66,7 @@ data class PlayerUiState(
     val subtitleDisplayMode: SubtitleDisplayMode = SubtitleDisplayMode.BILINGUAL,
     val primarySubtitleSizeSp: Float = 23f,
     val secondarySubtitleSizeSp: Float = 17f,
+    val fullscreenSubtitlePosition: Float = 0.72f,
     val subtitleOffsetMs: Long = 0L,
     val bookmarkedCueIndices: Set<Int> = emptySet(),
 
@@ -139,6 +140,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             subtitleDisplayMode = prefs.getSubtitleDisplayMode(),
             primarySubtitleSizeSp = prefs.getPrimarySubtitleSizeSp(),
             secondarySubtitleSizeSp = prefs.getSecondarySubtitleSizeSp(),
+            fullscreenSubtitlePosition = prefs.getFullscreenSubtitlePosition(),
             playbackSpeed = prefs.getPlaybackSpeed(),
             volumeBoost = initialVolumeBoost
         )
@@ -604,6 +606,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 secondarySubtitleSizeSp = clampedSecondary
             )
         }
+    }
+
+    fun setFullscreenSubtitlePosition(position: Float) {
+        val clamped = position.coerceIn(0.04f, 0.96f)
+        prefs.saveFullscreenSubtitlePosition(clamped)
+        _uiState.update { it.copy(fullscreenSubtitlePosition = clamped) }
+    }
+
+    fun cycleFullscreenSubtitlePosition() {
+        val presets = listOf(
+            "顶部" to 0.08f,
+            "偏上" to 0.22f,
+            "避让原字幕" to 0.72f,
+            "底部" to 0.90f
+        )
+        val current = _uiState.value.fullscreenSubtitlePosition
+        val next = presets.firstOrNull { (_, pos) -> pos > current + 0.05f } ?: presets.first()
+        setFullscreenSubtitlePosition(next.second)
+        showMessage("全屏字幕位置：${next.first}（也可直接上下拖动字幕）")
     }
 
     fun cycleSubtitleDisplayMode() {

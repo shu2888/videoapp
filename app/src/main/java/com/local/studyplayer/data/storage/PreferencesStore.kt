@@ -140,9 +140,18 @@ class PreferencesStore(context: Context) {
         prefs.edit().putFloat(KEY_SECONDARY_SUB_SIZE, sizeSp.coerceIn(12f, 28f)).apply()
     }
 
+    fun getFullscreenSubtitlePosition(): Float {
+        return prefs.getFloat(KEY_FULLSCREEN_SUB_POS, DEFAULT_FULLSCREEN_SUB_POS).coerceIn(0.04f, 0.96f)
+    }
+
+    fun saveFullscreenSubtitlePosition(position: Float) {
+        prefs.edit().putFloat(KEY_FULLSCREEN_SUB_POS, position.coerceIn(0.04f, 0.96f)).apply()
+    }
+
     companion object {
         const val DEFAULT_PRIMARY_SUB_SIZE_SP = 23f
         const val DEFAULT_SECONDARY_SUB_SIZE_SP = 17f
+        const val DEFAULT_FULLSCREEN_SUB_POS = 0.72f
 
         private const val PREFS_NAME = "local_study_player_prefs"
         private const val KEY_SAF_FOLDERS = "saf_folders"
@@ -154,5 +163,6 @@ class PreferencesStore(context: Context) {
         private const val KEY_VOLUME_BOOST = "volume_boost"
         private const val KEY_PRIMARY_SUB_SIZE = "primary_sub_size_sp"
         private const val KEY_SECONDARY_SUB_SIZE = "secondary_sub_size_sp"
+        private const val KEY_FULLSCREEN_SUB_POS = "fullscreen_sub_pos"
     }
 }
