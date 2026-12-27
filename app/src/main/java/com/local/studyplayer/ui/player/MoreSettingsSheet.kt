@@ -18,9 +18,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.SaveAlt
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,6 +63,9 @@ fun MoreSettingsSheet(
     onSelectSpeed: (Float) -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
+    onGenerateAiSubtitles: () -> Unit,
+    onOpenAiConfig: () -> Unit,
+    onExportSrt: () -> Unit,
     onPickExternalSubtitle: () -> Unit,
     onSelectEmbeddedTrack: (EmbeddedSubtitleTrack?) -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -327,7 +333,40 @@ fun MoreSettingsSheet(
 
             HorizontalDivider(color = AppColors.Divider)
 
-            // 4. External Subtitle File Picker & Fullscreen
+            // AI Speech Recognition & Chinese Subtitle Translation
+            SectionBlock(title = "AI 语音识别翻译字幕 (OpenAI 兼容接口)") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ActionCardButton(
+                        icon = Icons.Outlined.AutoAwesome,
+                        title = if (uiState.isGeneratingAiSubtitles) "正在生成字幕..." else "AI 生成双语字幕",
+                        subtitle = if (uiState.aiApiConfig.isConfigured) {
+                            uiState.aiApiConfig.asrModel
+                        } else {
+                            "点击先配置接口"
+                        },
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onDismiss()
+                            onGenerateAiSubtitles()
+                        }
+                    )
+                    ActionCardButton(
+                        icon = Icons.Outlined.Tune,
+                        title = "配置 AI 接口",
+                        subtitle = if (uiState.aiApiConfig.isConfigured) "已配置 · 点击修改" else "填 Base URL & Key",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onDismiss()
+                            onOpenAiConfig()
+                        }
+                    )
+                }
+            }
+
+            // External Subtitle File Picker & Export / Fullscreen
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -342,16 +381,29 @@ fun MoreSettingsSheet(
                         onPickExternalSubtitle()
                     }
                 )
-                ActionCardButton(
-                    icon = Icons.Outlined.Fullscreen,
-                    title = "横屏全屏播放",
-                    subtitle = "沉浸大屏观影",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        onDismiss()
-                        onToggleFullscreen()
-                    }
-                )
+                if (uiState.hasExternalSubtitles) {
+                    ActionCardButton(
+                        icon = Icons.Outlined.SaveAlt,
+                        title = "导出 .srt 字幕",
+                        subtitle = "保存当前 ${uiState.externalCues.size} 句",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onDismiss()
+                            onExportSrt()
+                        }
+                    )
+                } else {
+                    ActionCardButton(
+                        icon = Icons.Outlined.Fullscreen,
+                        title = "横屏全屏播放",
+                        subtitle = "沉浸大屏观影",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onDismiss()
+                            onToggleFullscreen()
+                        }
+                    )
+                }
             }
 
             // 5. Embedded Subtitle Tracks (if video container includes any)

@@ -175,6 +175,40 @@ class PreferencesStore(context: Context) {
         prefs.edit().putFloat(KEY_SCREEN_BRIGHTNESS, value).apply()
     }
 
+    fun getAiApiConfig(): com.local.studyplayer.data.model.AiApiConfig {
+        val raw = prefs.getString(KEY_AI_API_CONFIG, null)
+            ?: return com.local.studyplayer.data.model.AiApiConfig()
+        return try {
+            val obj = JSONObject(raw)
+            com.local.studyplayer.data.model.AiApiConfig(
+                asrBaseUrl = obj.optString("asrBaseUrl", "https://api.groq.com/openai/v1"),
+                asrApiKey = obj.optString("asrApiKey", ""),
+                asrModel = obj.optString("asrModel", "whisper-large-v3-turbo"),
+                useSameEndpointForTranslation = obj.optBoolean("useSameEndpointForTranslation", true),
+                chatBaseUrl = obj.optString("chatBaseUrl", "https://api.groq.com/openai/v1"),
+                chatApiKey = obj.optString("chatApiKey", ""),
+                chatModel = obj.optString("chatModel", "llama-3.3-70b-versatile"),
+                sourceLanguage = obj.optString("sourceLanguage", "auto")
+            )
+        } catch (_: Exception) {
+            com.local.studyplayer.data.model.AiApiConfig()
+        }
+    }
+
+    fun saveAiApiConfig(config: com.local.studyplayer.data.model.AiApiConfig) {
+        val obj = JSONObject().apply {
+            put("asrBaseUrl", config.asrBaseUrl.trim().trimEnd('/'))
+            put("asrApiKey", config.asrApiKey.trim())
+            put("asrModel", config.asrModel.trim())
+            put("useSameEndpointForTranslation", config.useSameEndpointForTranslation)
+            put("chatBaseUrl", config.chatBaseUrl.trim().trimEnd('/'))
+            put("chatApiKey", config.chatApiKey.trim())
+            put("chatModel", config.chatModel.trim())
+            put("sourceLanguage", config.sourceLanguage.trim().ifBlank { "auto" })
+        }
+        prefs.edit().putString(KEY_AI_API_CONFIG, obj.toString()).apply()
+    }
+
     companion object {
         const val DEFAULT_PRIMARY_SUB_SIZE_SP = 23f
         const val DEFAULT_SECONDARY_SUB_SIZE_SP = 17f
@@ -196,5 +230,6 @@ class PreferencesStore(context: Context) {
         private const val KEY_FULLSCREEN_SUB_BG_ALPHA = "fullscreen_sub_bg_alpha"
         private const val KEY_BACKGROUND_PLAYBACK = "background_playback_enabled"
         private const val KEY_SCREEN_BRIGHTNESS = "screen_brightness"
+        private const val KEY_AI_API_CONFIG = "ai_api_config"
     }
 }

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Mic
@@ -125,6 +126,7 @@ fun PlayerScreen(
     var showControlsOverlay by remember { mutableStateOf(true) }
     var showTranscriptSheet by remember { mutableStateOf(false) }
     var showMoreSheet by remember { mutableStateOf(false) }
+    var showAiConfigDialog by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
 
     val subtitlePickerLauncher = rememberLauncherForActivityResult(
@@ -132,6 +134,22 @@ fun PlayerScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.loadExternalSubtitleUri(uri)
+        }
+    }
+
+    val exportSrtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-subrip")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportCurrentSubtitlesToUri(uri)
+        }
+    }
+
+    val triggerAiGeneration: () -> Unit = {
+        if (uiState.aiApiConfig.isConfigured) {
+            viewModel.generateAiSubtitles()
+        } else {
+            showAiConfigDialog = true
         }
     }
 
@@ -283,6 +301,7 @@ fun PlayerScreen(
             onOpenMore = { showMoreSheet = true },
             onToggleFullscreen = { isFullscreen = true },
             onPickSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
+            onGenerateAiSubtitles = triggerAiGeneration,
             onToggleShadowingRecord = {
                 if (uiState.isRecording) {
                     viewModel.stopShadowingRecording()
@@ -327,10 +346,32 @@ fun PlayerScreen(
             onSelectSpeed = viewModel::setPlaybackSpeed,
             onAdjustOffset = viewModel::adjustSubtitleOffset,
             onResetOffset = viewModel::resetSubtitleOffset,
+            onGenerateAiSubtitles = triggerAiGeneration,
+            onOpenAiConfig = { showAiConfigDialog = true },
+            onExportSrt = {
+                val baseName = uiState.video?.title?.ifBlank { "subtitle" } ?: "subtitle"
+                exportSrtLauncher.launch("$baseName.srt")
+            },
             onPickExternalSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
             onSelectEmbeddedTrack = viewModel::selectEmbeddedTrack,
             onToggleFullscreen = { isFullscreen = true },
             onDismiss = { showMoreSheet = false }
+        )
+    }
+
+    if (showAiConfigDialog) {
+        AiConfigDialog(
+            initialConfig = uiState.aiApiConfig,
+            onSave = { config ->
+                viewModel.saveAiApiConfig(config)
+                showAiConfigDialog = false
+            },
+            onSaveAndGenerate = { config ->
+                viewModel.saveAiApiConfig(config)
+                showAiConfigDialog = false
+                viewModel.generateAiSubtitles()
+            },
+            onDismiss = { showAiConfigDialog = false }
         )
     }
 }
@@ -349,6 +390,7 @@ private fun PortraitStudyPlayerLayout(
     onOpenMore: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onPickSubtitle: () -> Unit,
+    onGenerateAiSubtitles: () -> Unit,
     onToggleShadowingRecord: () -> Unit
 ) {
     val video = uiState.video
@@ -526,6 +568,8 @@ private fun PortraitStudyPlayerLayout(
                     primaryText = displayPrimary,
                     secondaryText = displaySecondary,
                     onPickSubtitle = onPickSubtitle,
+                    onGenerateAiSubtitles = onGenerateAiSubtitles,
+                    onCancelAiGeneration = viewModel::cancelAiSubtitleGeneration,
                     onRestoreSubtitles = viewModel::toggleSubtitlesVisible
                 )
             }
@@ -646,107 +690,179 @@ private fun BilingualSubtitleStage(
     primaryText: String,
     secondaryText: String,
     onPickSubtitle: () -> Unit,
+    onGenerateAiSubtitles: () -> Unit,
+    onCancelAiGeneration: () -> Unit,
     onRestoreSubtitles: () -> Unit
 ) {
-    when {
-        uiState.subtitleDisplayMode == SubtitleDisplayMode.HIDDEN -> {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "字幕已隐藏",
-                    color = AppColors.TextTertiary,
-                    fontSize = 14.sp
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "点击恢复双语字幕",
-                    color = AppColors.Accent,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = onRestoreSubtitles)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
-        }
-
-        primaryText.isNotBlank() || secondaryText.isNotBlank() -> {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Top,
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        if (uiState.isGeneratingAiSubtitles) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 2.dp)
+                    .padding(bottom = 12.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(AppColors.Surface)
+                    .border(1.dp, AppColors.Accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (primaryText.isNotBlank()) {
-                    val primarySize = uiState.primarySubtitleSizeSp
-                    Text(
-                        text = primaryText,
-                        color = Color.White,
-                        fontSize = primarySize.sp,
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        lineHeight = (primarySize * 1.38f).sp
-                    )
-                }
-                if (secondaryText.isNotBlank()) {
-                    if (primaryText.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                    }
-                    val secondarySize = uiState.secondarySubtitleSizeSp
-                    Text(
-                        text = secondaryText,
-                        color = AppColors.TextSecondary,
-                        fontSize = secondarySize.sp,
-                        fontWeight = FontWeight.Normal,
-                        textAlign = TextAlign.Center,
-                        lineHeight = (secondarySize * 1.44f).sp
-                    )
-                }
+                CircularProgressIndicator(
+                    color = AppColors.Accent,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = uiState.aiGenerationStatus.ifBlank { "AI 正在生成双语字幕..." },
+                    color = AppColors.TextPrimary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "取消",
+                    color = AppColors.TextSecondary,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(AppColors.SurfaceElevated)
+                        .clickable(onClick = onCancelAiGeneration)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                )
             }
         }
 
-        !uiState.hasExternalSubtitles && uiState.embeddedTracks.isEmpty() -> {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "当前视频未检测到同目录外挂字幕",
-                    color = AppColors.TextTertiary,
-                    fontSize = 14.sp
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(AppColors.Surface)
-                        .border(1.dp, AppColors.Divider, RoundedCornerShape(20.dp))
-                        .clickable(onClick = onPickSubtitle)
-                        .padding(horizontal = 16.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Subtitles,
-                        contentDescription = null,
-                        tint = AppColors.TextPrimary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+        when {
+            uiState.subtitleDisplayMode == SubtitleDisplayMode.HIDDEN -> {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "手动加载字幕 (.srt / .vtt / .ass)",
-                        color = AppColors.TextPrimary,
+                        text = "字幕已隐藏",
+                        color = AppColors.TextTertiary,
+                        fontSize = 14.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "点击恢复双语字幕",
+                        color = AppColors.Accent,
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onRestoreSubtitles)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            primaryText.isNotBlank() || secondaryText.isNotBlank() -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Top,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 2.dp)
+                ) {
+                    if (primaryText.isNotBlank()) {
+                        val primarySize = uiState.primarySubtitleSizeSp
+                        Text(
+                            text = primaryText,
+                            color = Color.White,
+                            fontSize = primarySize.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            lineHeight = (primarySize * 1.38f).sp
+                        )
+                    }
+                    if (secondaryText.isNotBlank()) {
+                        if (primaryText.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                        }
+                        val secondarySize = uiState.secondarySubtitleSizeSp
+                        Text(
+                            text = secondaryText,
+                            color = AppColors.TextSecondary,
+                            fontSize = secondarySize.sp,
+                            fontWeight = FontWeight.Normal,
+                            textAlign = TextAlign.Center,
+                            lineHeight = (secondarySize * 1.44f).sp
+                        )
+                    }
+                }
+            }
+
+            !uiState.hasExternalSubtitles && uiState.embeddedTracks.isEmpty() -> {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "当前视频未检测到同目录外挂字幕",
+                        color = AppColors.TextTertiary,
                         fontSize = 13.sp
                     )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    if (!uiState.isGeneratingAiSubtitles) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(AppColors.Accent.copy(alpha = 0.16f))
+                                .border(1.dp, AppColors.Accent.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+                                .clickable(onClick = onGenerateAiSubtitles)
+                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = AppColors.Accent,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "AI 语音识别翻译中文并匹配字幕",
+                                color = AppColors.Accent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(AppColors.Surface)
+                            .border(1.dp, AppColors.Divider, RoundedCornerShape(20.dp))
+                            .clickable(onClick = onPickSubtitle)
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Subtitles,
+                            contentDescription = null,
+                            tint = AppColors.TextPrimary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "手动加载字幕 (.srt / .vtt / .ass)",
+                            color = AppColors.TextPrimary,
+                            fontSize = 13.sp
+                        )
+                    }
                 }
             }
-        }
 
-        else -> {
-            // Between dialogue lines — keep calm dark breathing room just like screenshot
-            val hint = if (uiState.isSingleSentenceLoop) "单句循环中..." else "…"
-            Text(
-                text = hint,
-                color = AppColors.TextTertiary.copy(alpha = 0.5f),
-                fontSize = 16.sp
-            )
+            else -> {
+                // Between dialogue lines — keep calm dark breathing room just like screenshot
+                val hint = if (uiState.isSingleSentenceLoop) "单句循环中..." else "…"
+                Text(
+                    text = hint,
+                    color = AppColors.TextTertiary.copy(alpha = 0.5f),
+                    fontSize = 16.sp
+                )
+            }
         }
     }
 }
