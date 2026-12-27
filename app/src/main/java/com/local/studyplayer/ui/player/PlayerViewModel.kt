@@ -70,6 +70,7 @@ data class PlayerUiState(
     val primarySubtitleSizeSp: Float = 23f,
     val secondarySubtitleSizeSp: Float = 17f,
     val fullscreenSubtitlePosition: Float = 0.72f,
+    val fullscreenSubtitleBgAlpha: Float = 0.55f,
     val subtitleOffsetMs: Long = 0L,
     val bookmarkedCueIndices: Set<Int> = emptySet(),
 
@@ -146,6 +147,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             primarySubtitleSizeSp = prefs.getPrimarySubtitleSizeSp(),
             secondarySubtitleSizeSp = prefs.getSecondarySubtitleSizeSp(),
             fullscreenSubtitlePosition = prefs.getFullscreenSubtitlePosition(),
+            fullscreenSubtitleBgAlpha = prefs.getFullscreenSubtitleBgAlpha(),
             playbackSpeed = prefs.getPlaybackSpeed(),
             volumeBoost = initialVolumeBoost,
             backgroundPlaybackEnabled = prefs.getBackgroundPlaybackEnabled()
@@ -723,6 +725,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val next = presets.firstOrNull { (_, pos) -> pos > current + 0.05f } ?: presets.first()
         setFullscreenSubtitlePosition(next.second)
         showMessage("全屏字幕位置：${next.first} ${(next.second * 100).toInt()}%（也可直接上下拖动）")
+    }
+
+    fun setFullscreenSubtitleBgAlpha(alpha: Float) {
+        val clamped = alpha.coerceIn(0.0f, 1.0f)
+        prefs.saveFullscreenSubtitleBgAlpha(clamped)
+        _uiState.update { it.copy(fullscreenSubtitleBgAlpha = clamped) }
+    }
+
+    fun cycleFullscreenSubtitleBgAlpha() {
+        val presets = listOf(
+            "全透明" to 0.0f,
+            "淡黑 30%" to 0.30f,
+            "半透 60%" to 0.60f,
+            "深黑 90%" to 0.90f
+        )
+        val current = _uiState.value.fullscreenSubtitleBgAlpha
+        val next = presets.firstOrNull { (_, a) -> a > current + 0.05f } ?: presets.first()
+        setFullscreenSubtitleBgAlpha(next.second)
+        showMessage("字幕背景：${next.first}")
     }
 
     fun cycleSubtitleDisplayMode() {

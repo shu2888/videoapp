@@ -82,11 +82,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -298,6 +301,7 @@ fun PlayerScreen(
             onChangeSecondarySubtitleSize = viewModel::setSecondarySubtitleSizeSp,
             onSelectSubtitleSizePreset = viewModel::applySubtitleSizePreset,
             onChangeFullscreenSubtitlePosition = viewModel::setFullscreenSubtitlePosition,
+            onChangeFullscreenSubtitleBgAlpha = viewModel::setFullscreenSubtitleBgAlpha,
             onToggleBackgroundPlayback = viewModel::setBackgroundPlaybackEnabled,
             onSelectSpeed = viewModel::setPlaybackSpeed,
             onAdjustOffset = viewModel::adjustSubtitleOffset,
@@ -980,7 +984,8 @@ private fun VideoControlsOverlay(
     onCycleSubtitleMode: () -> Unit,
     onToggleSubtitlesVisible: () -> Unit,
     onCycleVolumeBoost: () -> Unit,
-    onCycleSubtitlePosition: () -> Unit
+    onCycleSubtitlePosition: () -> Unit,
+    onCycleSubtitleBgAlpha: () -> Unit
 ) {
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPos by remember { mutableFloatStateOf(0f) }
@@ -1045,9 +1050,24 @@ private fun VideoControlsOverlay(
 
             Spacer(modifier = Modifier.width(6.dp))
 
+            // Quick fullscreen subtitle background opacity pill
+            val bgPct = (uiState.fullscreenSubtitleBgAlpha * 100).toInt()
+            Text(
+                text = if (bgPct == 0) "无背景" else "背景 $bgPct%",
+                color = Color.White,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .clickable(onClick = onCycleSubtitleBgAlpha)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+
+            Spacer(modifier = Modifier.width(6.dp))
+
             // Quick fullscreen subtitle position pill
             Text(
-                text = "字幕位置 ${(uiState.fullscreenSubtitlePosition * 100).toInt()}%",
+                text = "位置 ${(uiState.fullscreenSubtitlePosition * 100).toInt()}%",
                 color = AppColors.Accent,
                 fontSize = 11.sp,
                 modifier = Modifier
@@ -1433,7 +1453,13 @@ private fun FullscreenPlayerLayout(
                     }
                     .clip(RoundedCornerShape(10.dp))
                     .background(
-                        if (isDraggingSubtitle) Color.Black.copy(alpha = 0.78f) else Color.Black.copy(alpha = 0.58f)
+                        Color.Black.copy(
+                            alpha = if (isDraggingSubtitle) {
+                                maxOf(uiState.fullscreenSubtitleBgAlpha, 0.45f)
+                            } else {
+                                uiState.fullscreenSubtitleBgAlpha
+                            }
+                        )
                     )
                     .border(
                         width = if (isDraggingSubtitle) 1.5.dp else 0.dp,
@@ -1442,6 +1468,13 @@ private fun FullscreenPlayerLayout(
                     )
                     .padding(horizontal = 14.dp, vertical = 6.dp)
             ) {
+                val textShadow = remember {
+                    Shadow(
+                        color = Color.Black.copy(alpha = 0.88f),
+                        offset = Offset(1.5f, 1.5f),
+                        blurRadius = 4f
+                    )
+                }
                 if (isDraggingSubtitle) {
                     Text(
                         text = "上下拖动调整字幕位置 · ${(uiState.fullscreenSubtitlePosition * 100).toInt()}%",
@@ -1458,7 +1491,8 @@ private fun FullscreenPlayerLayout(
                         fontSize = fsPrimary.sp,
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
-                        lineHeight = (fsPrimary * 1.35f).sp
+                        lineHeight = (fsPrimary * 1.35f).sp,
+                        style = TextStyle(shadow = textShadow)
                     )
                 }
                 if (displaySecondary.isNotBlank()) {
@@ -1466,10 +1500,11 @@ private fun FullscreenPlayerLayout(
                     val fsSecondary = (uiState.secondarySubtitleSizeSp * 0.88f).coerceIn(11f, 26f)
                     Text(
                         text = displaySecondary,
-                        color = Color(0xFFD0D0D8),
+                        color = Color(0xFFE0E0E8),
                         fontSize = fsSecondary.sp,
                         textAlign = TextAlign.Center,
-                        lineHeight = (fsSecondary * 1.38f).sp
+                        lineHeight = (fsSecondary * 1.38f).sp,
+                        style = TextStyle(shadow = textShadow)
                     )
                 }
             }
@@ -1493,7 +1528,8 @@ private fun FullscreenPlayerLayout(
                 onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode,
                 onToggleSubtitlesVisible = viewModel::toggleSubtitlesVisible,
                 onCycleVolumeBoost = viewModel::cycleVolumeBoost,
-                onCycleSubtitlePosition = viewModel::cycleFullscreenSubtitlePosition
+                onCycleSubtitlePosition = viewModel::cycleFullscreenSubtitlePosition,
+                onCycleSubtitleBgAlpha = viewModel::cycleFullscreenSubtitleBgAlpha
             )
         }
 

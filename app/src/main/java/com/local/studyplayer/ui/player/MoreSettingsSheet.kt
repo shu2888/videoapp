@@ -21,12 +21,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -55,6 +55,7 @@ fun MoreSettingsSheet(
     onChangeSecondarySubtitleSize: (Float) -> Unit,
     onSelectSubtitleSizePreset: (Float, Float) -> Unit,
     onChangeFullscreenSubtitlePosition: (Float) -> Unit,
+    onChangeFullscreenSubtitleBgAlpha: (Float) -> Unit,
     onToggleBackgroundPlayback: (Boolean) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onAdjustOffset: (Long) -> Unit,
@@ -78,6 +79,12 @@ fun MoreSettingsSheet(
         "偏上" to 0.22f,
         "避让" to 0.72f,
         "最底部" to 1.0f
+    )
+    val bgAlphaPresets = listOf(
+        "全透明" to 0.0f,
+        "淡黑 30%" to 0.30f,
+        "半透 60%" to 0.60f,
+        "深黑 90%" to 0.90f
     )
 
     ModalBottomSheet(
@@ -139,68 +146,28 @@ fun MoreSettingsSheet(
                     }
                 }
 
-                // Primary subtitle slider (English)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "主字幕",
-                        color = AppColors.TextSecondary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.width(44.dp)
-                    )
-                    Slider(
-                        value = uiState.primarySubtitleSizeSp,
-                        onValueChange = { onChangePrimarySubtitleSize(it.roundToInt().toFloat()) },
-                        valueRange = 14f..36f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = AppColors.Accent,
-                            inactiveTrackColor = AppColors.Divider
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${uiState.primarySubtitleSizeSp.roundToInt()}sp",
-                        color = AppColors.TextPrimary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.width(36.dp)
-                    )
-                }
+                // Primary subtitle +/- stepper (14sp..36sp)
+                StepperRow(
+                    label = "主字幕",
+                    valueText = "${uiState.primarySubtitleSizeSp.roundToInt()}sp",
+                    canDecrease = uiState.primarySubtitleSizeSp > 14.5f,
+                    canIncrease = uiState.primarySubtitleSizeSp < 35.5f,
+                    onDecrease = { onChangePrimarySubtitleSize((uiState.primarySubtitleSizeSp.roundToInt() - 1).toFloat()) },
+                    onIncrease = { onChangePrimarySubtitleSize((uiState.primarySubtitleSizeSp.roundToInt() + 1).toFloat()) }
+                )
 
-                // Secondary subtitle slider (Chinese)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "译文字",
-                        color = AppColors.TextSecondary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.width(44.dp)
-                    )
-                    Slider(
-                        value = uiState.secondarySubtitleSizeSp,
-                        onValueChange = { onChangeSecondarySubtitleSize(it.roundToInt().toFloat()) },
-                        valueRange = 12f..28f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = AppColors.Accent,
-                            inactiveTrackColor = AppColors.Divider
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${uiState.secondarySubtitleSizeSp.roundToInt()}sp",
-                        color = AppColors.TextPrimary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.width(36.dp)
-                    )
-                }
+                // Secondary subtitle +/- stepper (12sp..28sp)
+                StepperRow(
+                    label = "译文字",
+                    valueText = "${uiState.secondarySubtitleSizeSp.roundToInt()}sp",
+                    canDecrease = uiState.secondarySubtitleSizeSp > 12.5f,
+                    canIncrease = uiState.secondarySubtitleSizeSp < 27.5f,
+                    onDecrease = { onChangeSecondarySubtitleSize((uiState.secondarySubtitleSizeSp.roundToInt() - 1).toFloat()) },
+                    onIncrease = { onChangeSecondarySubtitleSize((uiState.secondarySubtitleSizeSp.roundToInt() + 1).toFloat()) }
+                )
             }
 
-            // 3. Fullscreen Subtitle Vertical Position (avoids overlapping burned-in video subtitles)
+            // 3. Fullscreen Subtitle Vertical Position (presets + +/- stepper)
             SectionBlock(
                 title = "全屏翻译字幕位置 (${(uiState.fullscreenSubtitlePosition * 100).roundToInt()}% · 全屏也可直接上下拖动)"
             ) {
@@ -218,34 +185,48 @@ fun MoreSettingsSheet(
                         )
                     }
                 }
+                val posPct = (uiState.fullscreenSubtitlePosition * 100).roundToInt()
+                StepperRow(
+                    label = "位置微调",
+                    valueText = "$posPct%",
+                    canDecrease = posPct > 0,
+                    canIncrease = posPct < 100,
+                    onDecrease = { onChangeFullscreenSubtitlePosition(((posPct - 2).coerceAtLeast(0)) / 100f) },
+                    onIncrease = { onChangeFullscreenSubtitlePosition(((posPct + 2).coerceAtMost(100)) / 100f) },
+                    coarseDecreaseLabel = "-5%",
+                    coarseIncreaseLabel = "+5%",
+                    onCoarseDecrease = { onChangeFullscreenSubtitlePosition(((posPct - 5).coerceAtLeast(0)) / 100f) },
+                    onCoarseIncrease = { onChangeFullscreenSubtitlePosition(((posPct + 5).coerceAtMost(100)) / 100f) }
+                )
+            }
+
+            // 4. Fullscreen Subtitle Background Opacity (presets + +/- stepper)
+            SectionBlock(
+                title = "全屏字幕背景不透明度 (${(uiState.fullscreenSubtitleBgAlpha * 100).roundToInt()}%)"
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "顶部",
-                        color = AppColors.TextTertiary,
-                        fontSize = 11.sp,
-                        modifier = Modifier.width(32.dp)
-                    )
-                    Slider(
-                        value = uiState.fullscreenSubtitlePosition,
-                        onValueChange = { onChangeFullscreenSubtitlePosition(it) },
-                        valueRange = 0.0f..1.0f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = AppColors.Accent,
-                            inactiveTrackColor = AppColors.Divider
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "底部",
-                        color = AppColors.TextTertiary,
-                        fontSize = 11.sp,
-                        modifier = Modifier.width(32.dp)
-                    )
+                    bgAlphaPresets.forEach { (label, alpha) ->
+                        val selected = kotlin.math.abs(uiState.fullscreenSubtitleBgAlpha - alpha) < 0.04f
+                        OptionChip(
+                            label = label,
+                            selected = selected,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onChangeFullscreenSubtitleBgAlpha(alpha) }
+                        )
+                    }
                 }
+                val alphaPct = (uiState.fullscreenSubtitleBgAlpha * 100).roundToInt()
+                StepperRow(
+                    label = "透明度调节",
+                    valueText = "$alphaPct%",
+                    canDecrease = alphaPct > 0,
+                    canIncrease = alphaPct < 100,
+                    onDecrease = { onChangeFullscreenSubtitleBgAlpha(((alphaPct - 5).coerceAtLeast(0)) / 100f) },
+                    onIncrease = { onChangeFullscreenSubtitleBgAlpha(((alphaPct + 5).coerceAtMost(100)) / 100f) }
+                )
             }
 
             // 4. Subtitle Display Mode
@@ -507,5 +488,112 @@ private fun ActionCardButton(
             color = AppColors.TextTertiary,
             fontSize = 11.sp
         )
+    }
+}
+
+@Composable
+private fun StepperRow(
+    label: String,
+    valueText: String,
+    canDecrease: Boolean,
+    canIncrease: Boolean,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    coarseDecreaseLabel: String? = null,
+    coarseIncreaseLabel: String? = null,
+    onCoarseDecrease: (() -> Unit)? = null,
+    onCoarseIncrease: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(AppColors.Background)
+            .border(1.dp, AppColors.Divider, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = AppColors.TextSecondary,
+            fontSize = 13.sp,
+            modifier = Modifier.weight(1f)
+        )
+
+        if (coarseDecreaseLabel != null && onCoarseDecrease != null) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AppColors.SurfaceElevated)
+                    .clickable(enabled = canDecrease, onClick = onCoarseDecrease)
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = coarseDecreaseLabel,
+                    color = if (canDecrease) AppColors.TextPrimary else AppColors.TextTertiary,
+                    fontSize = 12.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+        }
+
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(AppColors.SurfaceElevated)
+                .clickable(enabled = canDecrease, onClick = onDecrease),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Remove,
+                contentDescription = "减少",
+                tint = if (canDecrease) AppColors.TextPrimary else AppColors.TextTertiary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        Text(
+            text = valueText,
+            color = AppColors.TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        )
+
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(AppColors.SurfaceElevated)
+                .clickable(enabled = canIncrease, onClick = onIncrease),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "增加",
+                tint = if (canIncrease) AppColors.TextPrimary else AppColors.TextTertiary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        if (coarseIncreaseLabel != null && onCoarseIncrease != null) {
+            Spacer(modifier = Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AppColors.SurfaceElevated)
+                    .clickable(enabled = canIncrease, onClick = onCoarseIncrease)
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = coarseIncreaseLabel,
+                    color = if (canIncrease) AppColors.TextPrimary else AppColors.TextTertiary,
+                    fontSize = 12.sp
+                )
+            }
+        }
     }
 }
