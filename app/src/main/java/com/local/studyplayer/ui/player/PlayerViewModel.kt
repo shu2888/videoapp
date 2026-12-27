@@ -609,22 +609,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setFullscreenSubtitlePosition(position: Float) {
-        val clamped = position.coerceIn(0.04f, 0.96f)
+        val clamped = position.coerceIn(0.0f, 1.0f)
         prefs.saveFullscreenSubtitlePosition(clamped)
         _uiState.update { it.copy(fullscreenSubtitlePosition = clamped) }
     }
 
     fun cycleFullscreenSubtitlePosition() {
         val presets = listOf(
-            "顶部" to 0.08f,
+            "最顶部" to 0.0f,
             "偏上" to 0.22f,
             "避让原字幕" to 0.72f,
-            "底部" to 0.90f
+            "最底部" to 1.0f
         )
         val current = _uiState.value.fullscreenSubtitlePosition
         val next = presets.firstOrNull { (_, pos) -> pos > current + 0.05f } ?: presets.first()
         setFullscreenSubtitlePosition(next.second)
-        showMessage("全屏字幕位置：${next.first}（也可直接上下拖动字幕）")
+        showMessage("全屏字幕位置：${next.first} ${(next.second * 100).toInt()}%（也可直接上下拖动）")
     }
 
     fun cycleSubtitleDisplayMode() {

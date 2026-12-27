@@ -1314,16 +1314,16 @@ private fun FullscreenPlayerLayout(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Overlay translated subtitles at user-customized vertical position (directly draggable up/down)
+        // Overlay translated subtitles at user-customized vertical position (0% top edge .. 100% bottom edge, draggable)
         if (uiState.subtitleDisplayMode != SubtitleDisplayMode.HIDDEN &&
             (displayPrimary.isNotBlank() || displaySecondary.isNotBlank())
         ) {
-            val verticalBias = (uiState.fullscreenSubtitlePosition * 2f - 1f).coerceIn(-0.92f, 0.92f)
+            val verticalBias = (uiState.fullscreenSubtitlePosition * 2f - 1f).coerceIn(-1.0f, 1.0f)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .align(BiasAlignment(horizontalBias = 0f, verticalBias = verticalBias))
-                    .padding(horizontal = 36.dp, vertical = 14.dp)
+                    .padding(horizontal = 24.dp, vertical = 2.dp)
                     .pointerInput(Unit) {
                         detectVerticalDragGestures(
                             onDragStart = { isDraggingSubtitle = true },
@@ -1345,7 +1345,7 @@ private fun FullscreenPlayerLayout(
                         color = if (isDraggingSubtitle) AppColors.Accent else Color.Transparent,
                         shape = RoundedCornerShape(10.dp)
                     )
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
             ) {
                 if (isDraggingSubtitle) {
                     Text(

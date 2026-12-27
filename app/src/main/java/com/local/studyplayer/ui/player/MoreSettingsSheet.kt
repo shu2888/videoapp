@@ -71,10 +71,10 @@ fun MoreSettingsSheet(
         Triple("超大", 32f, 23f)
     )
     val positionPresets = listOf(
-        "顶部" to 0.08f,
+        "最顶部" to 0.0f,
         "偏上" to 0.22f,
-        "避让原字幕" to 0.72f,
-        "底部" to 0.90f
+        "避让" to 0.72f,
+        "最底部" to 1.0f
     )
 
     ModalBottomSheet(
@@ -228,7 +228,7 @@ fun MoreSettingsSheet(
                     Slider(
                         value = uiState.fullscreenSubtitlePosition,
                         onValueChange = { onChangeFullscreenSubtitlePosition(it) },
-                        valueRange = 0.04f..0.96f,
+                        valueRange = 0.0f..1.0f,
                         colors = SliderDefaults.colors(
                             thumbColor = Color.White,
                             activeTrackColor = AppColors.Accent,

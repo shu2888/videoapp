@@ -141,11 +141,11 @@ class PreferencesStore(context: Context) {
     }
 
     fun getFullscreenSubtitlePosition(): Float {
-        return prefs.getFloat(KEY_FULLSCREEN_SUB_POS, DEFAULT_FULLSCREEN_SUB_POS).coerceIn(0.04f, 0.96f)
+        return prefs.getFloat(KEY_FULLSCREEN_SUB_POS, DEFAULT_FULLSCREEN_SUB_POS).coerceIn(0.0f, 1.0f)
     }
 
     fun saveFullscreenSubtitlePosition(position: Float) {
-        prefs.edit().putFloat(KEY_FULLSCREEN_SUB_POS, position.coerceIn(0.04f, 0.96f)).apply()
+        prefs.edit().putFloat(KEY_FULLSCREEN_SUB_POS, position.coerceIn(0.0f, 1.0f)).apply()
     }
 
     companion object {
