@@ -461,7 +461,7 @@ private fun PortraitStudyPlayerLayout(
                 }
             }
 
-            // 4. Lower Bilingual Synced Subtitle Stage (signature centerpiece of reference screenshot)
+            // 4. Lower Bilingual Synced Subtitle Stage (anchored right below the video bottom)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -472,8 +472,9 @@ private fun PortraitStudyPlayerLayout(
                     ) {
                         viewModel.togglePlayPause()
                     }
-                    .padding(horizontal = 22.dp),
-                contentAlignment = Alignment.Center
+                    .padding(horizontal = 22.dp)
+                    .padding(top = 18.dp, bottom = 10.dp),
+                contentAlignment = Alignment.TopCenter
             ) {
                 BilingualSubtitleStage(
                     uiState = uiState,
@@ -608,11 +609,11 @@ private fun BilingualSubtitleStage(
         primaryText.isNotBlank() || secondaryText.isNotBlank() -> {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+                verticalArrangement = Arrangement.Top,
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp)
+                    .padding(vertical = 2.dp)
             ) {
                 if (primaryText.isNotBlank()) {
                     val primarySize = uiState.primarySubtitleSizeSp
