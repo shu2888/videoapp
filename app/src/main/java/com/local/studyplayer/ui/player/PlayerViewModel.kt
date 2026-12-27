@@ -161,8 +161,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var recordingTimerJob: Job? = null
     private var messageClearJob: Job? = null
 
-    // One-shot clip playback boundary (used by Shadowing "听原音" and "原音+跟读")
+    // One-shot clip playback boundary (used by Replay Current Sentence & Shadowing "听原音")
     private var singleClipEndMs: Long? = null
+    private var singleClipCueIndex: Int = -1
+    private var pinnedPausedCueIndex: Int = -1
     private var playRecordingAfterClip: Boolean = false
     private var lastAutoPausedCueIndex: Int = -1
 
@@ -282,6 +284,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         persistCurrentPosition()
         stopShadowingIfActive()
         singleClipEndMs = null
+        singleClipCueIndex = -1
+        pinnedPausedCueIndex = -1
         playRecordingAfterClip = false
         lastAutoPausedCueIndex = -1
 
@@ -412,6 +416,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun togglePlayPause() {
         stopShadowingPlaybackOnly()
         singleClipEndMs = null
+        singleClipCueIndex = -1
+        pinnedPausedCueIndex = -1
         playRecordingAfterClip = false
         if (exoPlayer.isPlaying) {
             exoPlayer.pause()
@@ -486,6 +492,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun seekTo(positionMs: Long) {
         singleClipEndMs = null
+        singleClipCueIndex = -1
+        pinnedPausedCueIndex = -1
         playRecordingAfterClip = false
         lastAutoPausedCueIndex = -1
         val clamped = positionMs.coerceIn(0L, _uiState.value.durationMs.coerceAtLeast(positionMs))
@@ -500,8 +508,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun restartCurrentSentenceOrVideo() {
         val cue = _uiState.value.focusCueForStudy
         if (cue != null) {
-            seekToCue(cue, autoPlay = true)
-            showMessage("重播当前句")
+            playCueOnceAndPause(cue)
+            showMessage(if (_uiState.value.isSingleSentenceLoop) "重播当前句" else "重播本句（播完自动暂停）")
         } else {
             seekTo(0L)
             exoPlayer.play()
@@ -509,9 +517,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun playCueOnceAndPause(cue: SubtitleCue) {
+        stopShadowingPlaybackOnly()
+        playRecordingAfterClip = false
+        lastAutoPausedCueIndex = -1
+        val offset = _uiState.value.subtitleOffsetMs
+        val startMs = (cue.startMs - offset).coerceAtLeast(0L)
+        val endMs = (cue.endMs - offset).coerceAtLeast(startMs + 200L)
+        singleClipEndMs = if (_uiState.value.isSingleSentenceLoop) null else endMs
+        singleClipCueIndex = cue.index
+        pinnedPausedCueIndex = -1
+        exoPlayer.seekTo(startMs)
+        _uiState.update {
+            it.copy(
+                currentPositionMs = startMs,
+                activeCueIndex = cue.index,
+                lastValidCueIndex = cue.index
+            )
+        }
+        exoPlayer.play()
+    }
+
     fun seekToCue(cue: SubtitleCue, autoPlay: Boolean = true) {
         stopShadowingPlaybackOnly()
         singleClipEndMs = null
+        singleClipCueIndex = -1
+        pinnedPausedCueIndex = -1
         playRecordingAfterClip = false
         lastAutoPausedCueIndex = -1
         val targetMs = (cue.startMs - _uiState.value.subtitleOffsetMs).coerceAtLeast(0L)
@@ -561,9 +592,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun replayCurrentSentence() {
         val cue = _uiState.value.focusCueForStudy
         if (cue != null) {
-            seekToCue(cue, autoPlay = true)
+            playCueOnceAndPause(cue)
         } else {
-            seekRelative(-3_000L)
+            val now = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val start = (now - 3_000L).coerceAtLeast(0L)
+            singleClipEndMs = now.coerceAtLeast(start + 500L)
+            singleClipCueIndex = -1
+            pinnedPausedCueIndex = -1
+            exoPlayer.seekTo(start)
             exoPlayer.play()
         }
     }
@@ -897,16 +933,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch {
             while (isActive) {
-                delay(80L)
+                delay(50L)
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
                 val state = _uiState.value
 
-                // Check one-shot clip end (for shadowing original clip playback)
+                // Check one-shot clip end (for Replay Current Sentence & Shadowing original clip playback)
                 val clipEnd = singleClipEndMs
                 if (clipEnd != null && exoPlayer.isPlaying && pos >= clipEnd) {
                     singleClipEndMs = null
                     exoPlayer.pause()
+                    if (singleClipCueIndex >= 0) {
+                        pinnedPausedCueIndex = singleClipCueIndex
+                        singleClipCueIndex = -1
+                    }
                     if (playRecordingAfterClip) {
                         playRecordingAfterClip = false
                         playShadowingRecording()
@@ -915,7 +955,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
                 val cues = state.externalCues
                 val activeIdx = if (cues.isNotEmpty()) {
-                    SubtitleParser.findActiveCueIndex(cues, pos, state.subtitleOffsetMs)
+                    if (!exoPlayer.isPlaying && pinnedPausedCueIndex in cues.indices) {
+                        pinnedPausedCueIndex
+                    } else {
+                        SubtitleParser.findActiveCueIndex(cues, pos, state.subtitleOffsetMs)
+                    }
                 } else {
                     -1
                 }
