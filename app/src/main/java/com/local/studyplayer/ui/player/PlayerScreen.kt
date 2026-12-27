@@ -58,11 +58,11 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -397,7 +397,7 @@ private fun PortraitStudyPlayerLayout(
                 )
             }
 
-            // 3. Full-Width 16:9 Pure Black Video Viewport
+            // 3. Full-Width 16:9 Pure Black Video Viewport (100% unobstructed in portrait mode)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -406,7 +406,7 @@ private fun PortraitStudyPlayerLayout(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onToggleOverlay
+                        onClick = viewModel::togglePlayPause
                     )
             ) {
                 AndroidView(
@@ -438,27 +438,6 @@ private fun PortraitStudyPlayerLayout(
                             .align(Alignment.Center)
                     )
                 }
-
-                // Translucent playback overlay controls
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = showOverlay,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    VideoControlsOverlay(
-                        uiState = uiState,
-                        isFullscreen = false,
-                        onTogglePlayPause = viewModel::togglePlayPause,
-                        onSeekRelative = viewModel::seekRelative,
-                        onSeekTo = viewModel::seekTo,
-                        onPrevVideo = viewModel::playPreviousInPlaylist,
-                        onNextVideo = viewModel::playNextInPlaylist,
-                        onToggleFullscreen = onToggleFullscreen,
-                        onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode,
-                        onCycleVolumeBoost = viewModel::cycleVolumeBoost
-                    )
-                }
             }
 
             // 4. Lower Bilingual Synced Subtitle Stage (anchored right below the video bottom)
@@ -473,7 +452,7 @@ private fun PortraitStudyPlayerLayout(
                         viewModel.togglePlayPause()
                     }
                     .padding(horizontal = 22.dp)
-                    .padding(top = 18.dp, bottom = 10.dp),
+                    .padding(top = 18.dp, bottom = 8.dp),
                 contentAlignment = Alignment.TopCenter
             ) {
                 BilingualSubtitleStage(
@@ -485,7 +464,22 @@ private fun PortraitStudyPlayerLayout(
                 )
             }
 
-            // 5. Optional Inline Study Control Strip (Sentence Study / Shadowing)
+            // 5. Bottom Playback Controls Dock (placed below subtitles so video is never covered)
+            AnimatedVisibility(visible = uiState.activePanel == ActiveStudyPanel.NONE) {
+                PortraitBottomPlaybackControls(
+                    uiState = uiState,
+                    onTogglePlayPause = viewModel::togglePlayPause,
+                    onSeekRelative = viewModel::seekRelative,
+                    onSeekTo = viewModel::seekTo,
+                    onPrevVideo = viewModel::playPreviousInPlaylist,
+                    onNextVideo = viewModel::playNextInPlaylist,
+                    onToggleFullscreen = onToggleFullscreen,
+                    onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode,
+                    onCycleVolumeBoost = viewModel::cycleVolumeBoost
+                )
+            }
+
+            // 6. Optional Inline Study Control Strip (Sentence Study / Shadowing)
             AnimatedVisibility(visible = uiState.activePanel == ActiveStudyPanel.SENTENCE_STUDY) {
                 SentenceStudyControlBar(
                     uiState = uiState,
@@ -689,6 +683,220 @@ private fun BilingualSubtitleStage(
 }
 
 @Composable
+private fun PortraitBottomPlaybackControls(
+    uiState: PlayerUiState,
+    onTogglePlayPause: () -> Unit,
+    onSeekRelative: (Long) -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onPrevVideo: () -> Unit,
+    onNextVideo: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onCycleSubtitleMode: () -> Unit,
+    onCycleVolumeBoost: () -> Unit
+) {
+    var isDraggingSlider by remember { mutableStateOf(false) }
+    var sliderPos by remember { mutableFloatStateOf(0f) }
+    val duration = uiState.durationMs.coerceAtLeast(1L)
+    val shownMs = if (isDraggingSlider) (sliderPos * duration).toLong() else uiState.currentPositionMs
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(AppColors.PlayerCanvas)
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Row 1: Quick utility pills (volume boost, subtitle mode) + prev/next episode & fullscreen
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "音量 ${(uiState.volumeBoost * 100).toInt()}%",
+                color = if (uiState.volumeBoost > 1.05f) AppColors.SubtitleTag else AppColors.TextSecondary,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(AppColors.Surface)
+                    .clickable(onClick = onCycleVolumeBoost)
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
+            )
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Text(
+                text = uiState.subtitleDisplayMode.label,
+                color = AppColors.TextSecondary,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(AppColors.Surface)
+                    .clickable(onClick = onCycleSubtitleMode)
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
+            )
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            if (uiState.playlist.size > 1) {
+                IconButton(onClick = onPrevVideo, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "上一个视频",
+                        tint = AppColors.TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = onNextVideo, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "下一个视频",
+                        tint = AppColors.TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Fullscreen,
+                    contentDescription = "全屏播放",
+                    tint = AppColors.TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        // Row 2: Sleek slim progress bar with timestamps
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = FormatUtils.formatDuration(shownMs),
+                color = AppColors.TextSecondary,
+                fontSize = 11.sp
+            )
+
+            SlimPlayerSlider(
+                value = if (isDraggingSlider) {
+                    sliderPos
+                } else {
+                    (uiState.currentPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                },
+                onValueChange = { fraction ->
+                    isDraggingSlider = true
+                    sliderPos = fraction
+                },
+                onValueChangeFinished = {
+                    isDraggingSlider = false
+                    onSeekTo((sliderPos * duration).toLong())
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 10.dp)
+            )
+
+            Text(
+                text = FormatUtils.formatDuration(uiState.durationMs),
+                color = AppColors.TextTertiary,
+                fontSize = 11.sp
+            )
+        }
+
+        // Row 3: Centered thumb-friendly transport controls (-5s | Play/Pause | +5s)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { onSeekRelative(-5_000L) }, modifier = Modifier.size(42.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Replay5,
+                    contentDescription = "后退5秒",
+                    tint = AppColors.TextPrimary,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(26.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(AppColors.SurfaceElevated)
+                    .border(1.dp, AppColors.Divider, CircleShape)
+                    .clickable(onClick = onTogglePlayPause),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (uiState.isPlaying) "暂停" else "播放",
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(26.dp))
+
+            IconButton(onClick = { onSeekRelative(5_000L) }, modifier = Modifier.size(42.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Forward5,
+                    contentDescription = "快进5秒",
+                    tint = AppColors.TextPrimary,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SlimPlayerSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        thumb = {
+            Box(
+                modifier = Modifier
+                    .size(12.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+            )
+        },
+        track = { sliderState ->
+            val range = (sliderState.valueRange.endInclusive - sliderState.valueRange.start)
+                .coerceAtLeast(0.0001f)
+            val fraction = ((sliderState.value - sliderState.valueRange.start) / range).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.5.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.White.copy(alpha = 0.22f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .height(3.5.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White)
+                )
+            }
+        },
+        modifier = modifier.height(26.dp)
+    )
+}
+
+@Composable
 private fun VideoControlsOverlay(
     uiState: PlayerUiState,
     isFullscreen: Boolean,
@@ -811,7 +1019,7 @@ private fun VideoControlsOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = 10.dp, vertical = 2.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val shownMs = if (isDraggingSlider) (sliderPos * duration).toLong() else uiState.currentPositionMs
@@ -821,7 +1029,7 @@ private fun VideoControlsOverlay(
                 fontSize = 11.sp
             )
 
-            Slider(
+            SlimPlayerSlider(
                 value = if (isDraggingSlider) {
                     sliderPos
                 } else {
@@ -835,14 +1043,9 @@ private fun VideoControlsOverlay(
                     isDraggingSlider = false
                     onSeekTo((sliderPos * duration).toLong())
                 },
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-                ),
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 6.dp)
+                    .padding(horizontal = 10.dp)
             )
 
             Text(
