@@ -164,11 +164,23 @@ class PreferencesStore(context: Context) {
         prefs.edit().putFloat(KEY_FULLSCREEN_SUB_BG_ALPHA, alpha.coerceIn(0.0f, 1.0f)).apply()
     }
 
+    /** -1f means follow system brightness; otherwise 0.05f..1.0f */
+    fun getScreenBrightness(): Float {
+        val raw = prefs.getFloat(KEY_SCREEN_BRIGHTNESS, BRIGHTNESS_FOLLOW_SYSTEM)
+        return if (raw < 0f) BRIGHTNESS_FOLLOW_SYSTEM else raw.coerceIn(0.05f, 1.0f)
+    }
+
+    fun saveScreenBrightness(brightness: Float) {
+        val value = if (brightness < 0f) BRIGHTNESS_FOLLOW_SYSTEM else brightness.coerceIn(0.05f, 1.0f)
+        prefs.edit().putFloat(KEY_SCREEN_BRIGHTNESS, value).apply()
+    }
+
     companion object {
         const val DEFAULT_PRIMARY_SUB_SIZE_SP = 23f
         const val DEFAULT_SECONDARY_SUB_SIZE_SP = 17f
         const val DEFAULT_FULLSCREEN_SUB_POS = 0.72f
         const val DEFAULT_FULLSCREEN_SUB_BG_ALPHA = 0.55f
+        const val BRIGHTNESS_FOLLOW_SYSTEM = -1.0f
 
         private const val PREFS_NAME = "local_study_player_prefs"
         private const val KEY_SAF_FOLDERS = "saf_folders"
@@ -183,5 +195,6 @@ class PreferencesStore(context: Context) {
         private const val KEY_FULLSCREEN_SUB_POS = "fullscreen_sub_pos"
         private const val KEY_FULLSCREEN_SUB_BG_ALPHA = "fullscreen_sub_bg_alpha"
         private const val KEY_BACKGROUND_PLAYBACK = "background_playback_enabled"
+        private const val KEY_SCREEN_BRIGHTNESS = "screen_brightness"
     }
 }

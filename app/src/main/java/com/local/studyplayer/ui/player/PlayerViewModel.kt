@@ -55,6 +55,7 @@ data class PlayerUiState(
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
     val volumeBoost: Float = VolumeBoostAudioProcessor.DEFAULT_GAIN,
+    val screenBrightness: Float = -1.0f,
     val backgroundPlaybackEnabled: Boolean = true,
     val isFavorite: Boolean = false,
 
@@ -150,6 +151,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             fullscreenSubtitleBgAlpha = prefs.getFullscreenSubtitleBgAlpha(),
             playbackSpeed = prefs.getPlaybackSpeed(),
             volumeBoost = initialVolumeBoost,
+            screenBrightness = prefs.getScreenBrightness(),
             backgroundPlaybackEnabled = prefs.getBackgroundPlaybackEnabled()
         )
     )
@@ -744,6 +746,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val next = presets.firstOrNull { (_, a) -> a > current + 0.05f } ?: presets.first()
         setFullscreenSubtitleBgAlpha(next.second)
         showMessage("字幕背景：${next.first}")
+    }
+
+    fun setScreenBrightness(brightness: Float) {
+        val normalized = if (brightness < 0f) -1.0f else brightness.coerceIn(0.05f, 1.0f)
+        prefs.saveScreenBrightness(normalized)
+        _uiState.update { it.copy(screenBrightness = normalized) }
     }
 
     fun cycleSubtitleDisplayMode() {

@@ -175,6 +175,27 @@ fun PlayerScreen(
         }
     }
 
+    // Apply custom screen brightness while in player; restore system brightness on exit
+    DisposableEffect(uiState.screenBrightness, activity) {
+        val window = activity?.window
+        if (window != null) {
+            val params = window.attributes
+            params.screenBrightness = if (uiState.screenBrightness < 0f) {
+                WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            } else {
+                uiState.screenBrightness.coerceIn(0.05f, 1.0f)
+            }
+            window.attributes = params
+        }
+        onDispose {
+            if (window != null) {
+                val params = window.attributes
+                params.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                window.attributes = params
+            }
+        }
+    }
+
     // Auto-hide video overlay controls after 3 seconds while playing
     LaunchedEffect(showControlsOverlay, uiState.isPlaying) {
         if (showControlsOverlay && uiState.isPlaying) {
@@ -297,6 +318,7 @@ fun PlayerScreen(
             uiState = uiState,
             onSelectSubtitleMode = viewModel::setSubtitleDisplayMode,
             onSelectVolumeBoost = viewModel::setVolumeBoost,
+            onChangeScreenBrightness = viewModel::setScreenBrightness,
             onChangePrimarySubtitleSize = viewModel::setPrimarySubtitleSizeSp,
             onChangeSecondarySubtitleSize = viewModel::setSecondarySubtitleSizeSp,
             onChangeFullscreenSubtitlePosition = viewModel::setFullscreenSubtitlePosition,

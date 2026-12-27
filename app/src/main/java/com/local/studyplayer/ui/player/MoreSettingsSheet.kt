@@ -51,6 +51,7 @@ fun MoreSettingsSheet(
     uiState: PlayerUiState,
     onSelectSubtitleMode: (SubtitleDisplayMode) -> Unit,
     onSelectVolumeBoost: (Float) -> Unit,
+    onChangeScreenBrightness: (Float) -> Unit,
     onChangePrimarySubtitleSize: (Float) -> Unit,
     onChangeSecondarySubtitleSize: (Float) -> Unit,
     onChangeFullscreenSubtitlePosition: (Float) -> Unit,
@@ -105,6 +106,59 @@ fun MoreSettingsSheet(
                         )
                     }
                 }
+            }
+
+            // 2. Screen Brightness (+/- stepper + follow system reset)
+            val isFollowSystem = uiState.screenBrightness < 0f
+            val brightnessPct = if (isFollowSystem) 50 else (uiState.screenBrightness * 100).roundToInt()
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isFollowSystem) "屏幕亮度 (跟随系统)" else "屏幕亮度 ($brightnessPct%)",
+                        color = AppColors.TextSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!isFollowSystem) {
+                        Text(
+                            text = "恢复跟随系统",
+                            color = AppColors.Accent,
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onChangeScreenBrightness(-1.0f) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                StepperRow(
+                    label = "亮度调节",
+                    valueText = if (isFollowSystem) "自动" else "$brightnessPct%",
+                    canDecrease = isFollowSystem || brightnessPct > 5,
+                    canIncrease = isFollowSystem || brightnessPct < 100,
+                    onDecrease = {
+                        val next = if (isFollowSystem) 45 else (brightnessPct - 5).coerceAtLeast(5)
+                        onChangeScreenBrightness(next / 100f)
+                    },
+                    onIncrease = {
+                        val next = if (isFollowSystem) 55 else (brightnessPct + 5).coerceAtMost(100)
+                        onChangeScreenBrightness(next / 100f)
+                    },
+                    coarseDecreaseLabel = "-10%",
+                    coarseIncreaseLabel = "+10%",
+                    onCoarseDecrease = {
+                        val next = if (isFollowSystem) 40 else (brightnessPct - 10).coerceAtLeast(5)
+                        onChangeScreenBrightness(next / 100f)
+                    },
+                    onCoarseIncrease = {
+                        val next = if (isFollowSystem) 60 else (brightnessPct + 10).coerceAtMost(100)
+                        onChangeScreenBrightness(next / 100f)
+                    }
+                )
             }
 
             // 2. Subtitle Font Size (clean +/- steppers)
