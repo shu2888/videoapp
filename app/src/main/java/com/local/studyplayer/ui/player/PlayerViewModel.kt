@@ -578,9 +578,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         loudnessEnhancer = null
     }
 
+    private var lastVisibleSubtitleMode: SubtitleDisplayMode =
+        prefs.getSubtitleDisplayMode().takeIf { it != SubtitleDisplayMode.HIDDEN }
+            ?: SubtitleDisplayMode.BILINGUAL
+
     fun setSubtitleDisplayMode(mode: SubtitleDisplayMode) {
+        if (mode != SubtitleDisplayMode.HIDDEN) {
+            lastVisibleSubtitleMode = mode
+        }
         prefs.saveSubtitleDisplayMode(mode)
         _uiState.update { it.copy(subtitleDisplayMode = mode) }
+    }
+
+    fun toggleSubtitlesVisible() {
+        val current = _uiState.value.subtitleDisplayMode
+        if (current == SubtitleDisplayMode.HIDDEN) {
+            val target = lastVisibleSubtitleMode
+            setSubtitleDisplayMode(target)
+            showMessage("已显示字幕（${target.label}）")
+        } else {
+            lastVisibleSubtitleMode = current
+            setSubtitleDisplayMode(SubtitleDisplayMode.HIDDEN)
+            showMessage("已隐藏字幕")
+        }
     }
 
     fun setPrimarySubtitleSizeSp(sizeSp: Float) {

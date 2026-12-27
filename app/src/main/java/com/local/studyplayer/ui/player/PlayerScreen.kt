@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material.icons.outlined.SubtitlesOff
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forward5
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -466,7 +467,7 @@ private fun PortraitStudyPlayerLayout(
                     primaryText = displayPrimary,
                     secondaryText = displaySecondary,
                     onPickSubtitle = onPickSubtitle,
-                    onRestoreSubtitles = { viewModel.setSubtitleDisplayMode(SubtitleDisplayMode.BILINGUAL) }
+                    onRestoreSubtitles = viewModel::toggleSubtitlesVisible
                 )
             }
 
@@ -481,6 +482,7 @@ private fun PortraitStudyPlayerLayout(
                     onNextVideo = viewModel::playNextInPlaylist,
                     onToggleFullscreen = onToggleFullscreen,
                     onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode,
+                    onToggleSubtitlesVisible = viewModel::toggleSubtitlesVisible,
                     onCycleVolumeBoost = viewModel::cycleVolumeBoost
                 )
             }
@@ -698,12 +700,14 @@ private fun PortraitBottomPlaybackControls(
     onNextVideo: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onCycleSubtitleMode: () -> Unit,
+    onToggleSubtitlesVisible: () -> Unit,
     onCycleVolumeBoost: () -> Unit
 ) {
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPos by remember { mutableFloatStateOf(0f) }
     val duration = uiState.durationMs.coerceAtLeast(1L)
     val shownMs = if (isDraggingSlider) (sliderPos * duration).toLong() else uiState.currentPositionMs
+    val isSubtitleHidden = uiState.subtitleDisplayMode == SubtitleDisplayMode.HIDDEN
 
     Column(
         modifier = Modifier
@@ -713,7 +717,7 @@ private fun PortraitBottomPlaybackControls(
             .padding(top = 4.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Row 1: Quick utility pills (volume boost, subtitle mode) + prev/next episode & fullscreen
+        // Row 1: Quick utility pills (volume boost, hide/show subtitle, subtitle mode) + prev/next & fullscreen
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -726,26 +730,53 @@ private fun PortraitBottomPlaybackControls(
                     .clip(RoundedCornerShape(7.dp))
                     .background(AppColors.Surface)
                     .clickable(onClick = onCycleVolumeBoost)
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             )
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
 
-            Text(
-                text = uiState.subtitleDisplayMode.label,
-                color = AppColors.TextSecondary,
-                fontSize = 11.sp,
+            // Dedicated 1-tap Hide / Show Subtitle button
+            Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(7.dp))
-                    .background(AppColors.Surface)
-                    .clickable(onClick = onCycleSubtitleMode)
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
-            )
+                    .background(if (isSubtitleHidden) AppColors.Accent.copy(alpha = 0.18f) else AppColors.Surface)
+                    .clickable(onClick = onToggleSubtitlesVisible)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (isSubtitleHidden) Icons.Outlined.Subtitles else Icons.Outlined.SubtitlesOff,
+                    contentDescription = if (isSubtitleHidden) "显示字幕" else "隐藏字幕",
+                    tint = if (isSubtitleHidden) AppColors.Accent else AppColors.TextSecondary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = if (isSubtitleHidden) "显示字幕" else "隐藏字幕",
+                    color = if (isSubtitleHidden) AppColors.Accent else AppColors.TextSecondary,
+                    fontSize = 11.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            if (!isSubtitleHidden) {
+                Text(
+                    text = uiState.subtitleDisplayMode.label,
+                    color = AppColors.TextSecondary,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(AppColors.Surface)
+                        .clickable(onClick = onCycleSubtitleMode)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
 
             Spacer(modifier = Modifier.weight(1f))
 
             if (uiState.playlist.size > 1) {
-                IconButton(onClick = onPrevVideo, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onPrevVideo, modifier = Modifier.size(30.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.SkipPrevious,
                         contentDescription = "上一个视频",
@@ -753,7 +784,7 @@ private fun PortraitBottomPlaybackControls(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                IconButton(onClick = onNextVideo, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onNextVideo, modifier = Modifier.size(30.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "下一个视频",
@@ -763,7 +794,7 @@ private fun PortraitBottomPlaybackControls(
                 }
             }
 
-            IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(30.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Fullscreen,
                     contentDescription = "全屏播放",
@@ -913,12 +944,14 @@ private fun VideoControlsOverlay(
     onNextVideo: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onCycleSubtitleMode: () -> Unit,
+    onToggleSubtitlesVisible: () -> Unit,
     onCycleVolumeBoost: () -> Unit,
     onCycleSubtitlePosition: () -> Unit
 ) {
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPos by remember { mutableFloatStateOf(0f) }
     val duration = uiState.durationMs.coerceAtLeast(1L)
+    val isSubtitleHidden = uiState.subtitleDisplayMode == SubtitleDisplayMode.HIDDEN
 
     Box(
         modifier = Modifier
@@ -953,6 +986,31 @@ private fun VideoControlsOverlay(
                 }
             }
 
+            // Dedicated 1-tap Hide / Show Subtitle button in fullscreen
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (isSubtitleHidden) AppColors.Accent.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.6f))
+                    .clickable(onClick = onToggleSubtitlesVisible)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (isSubtitleHidden) Icons.Outlined.Subtitles else Icons.Outlined.SubtitlesOff,
+                    contentDescription = if (isSubtitleHidden) "显示字幕" else "隐藏字幕",
+                    tint = if (isSubtitleHidden) AppColors.Accent else Color.White,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = if (isSubtitleHidden) "显示字幕" else "隐藏字幕",
+                    color = if (isSubtitleHidden) AppColors.Accent else Color.White,
+                    fontSize = 11.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
             // Quick fullscreen subtitle position pill
             Text(
                 text = "字幕位置 ${(uiState.fullscreenSubtitlePosition * 100).toInt()}%",
@@ -979,19 +1037,21 @@ private fun VideoControlsOverlay(
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
 
-            Spacer(modifier = Modifier.width(6.dp))
+            if (!isSubtitleHidden) {
+                Spacer(modifier = Modifier.width(6.dp))
 
-            // Quick subtitle mode pill
-            Text(
-                text = uiState.subtitleDisplayMode.label,
-                color = Color.White,
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.6f))
-                    .clickable(onClick = onCycleSubtitleMode)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
+                // Quick subtitle mode pill
+                Text(
+                    text = uiState.subtitleDisplayMode.label,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .clickable(onClick = onCycleSubtitleMode)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
         }
 
         // Center playback buttons: -5s | Play/Pause | +5s
@@ -1396,6 +1456,7 @@ private fun FullscreenPlayerLayout(
                 onNextVideo = viewModel::playNextInPlaylist,
                 onToggleFullscreen = onExitFullscreen,
                 onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode,
+                onToggleSubtitlesVisible = viewModel::toggleSubtitlesVisible,
                 onCycleVolumeBoost = viewModel::cycleVolumeBoost,
                 onCycleSubtitlePosition = viewModel::cycleFullscreenSubtitlePosition
             )
