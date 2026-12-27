@@ -44,7 +44,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.SubtitlesOff
 import androidx.compose.material.icons.rounded.Close
@@ -299,7 +299,6 @@ fun PlayerScreen(
             onSelectVolumeBoost = viewModel::setVolumeBoost,
             onChangePrimarySubtitleSize = viewModel::setPrimarySubtitleSizeSp,
             onChangeSecondarySubtitleSize = viewModel::setSecondarySubtitleSizeSp,
-            onSelectSubtitleSizePreset = viewModel::applySubtitleSizePreset,
             onChangeFullscreenSubtitlePosition = viewModel::setFullscreenSubtitlePosition,
             onChangeFullscreenSubtitleBgAlpha = viewModel::setFullscreenSubtitleBgAlpha,
             onToggleBackgroundPlayback = viewModel::setBackgroundPlaybackEnabled,
@@ -384,11 +383,11 @@ private fun PortraitStudyPlayerLayout(
 
                 Spacer(modifier = Modifier.width(4.dp))
 
-                // Replay current sentence / restart icon
-                IconButton(onClick = { viewModel.restartCurrentSentenceOrVideo() }) {
+                // Settings button (swapped with bottom Replay button)
+                IconButton(onClick = onOpenMore) {
                     Icon(
-                        imageVector = Icons.Rounded.Replay,
-                        contentDescription = "重播",
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = "设置",
                         tint = AppColors.TextPrimary,
                         modifier = Modifier.size(24.dp)
                     )
@@ -515,6 +514,8 @@ private fun PortraitStudyPlayerLayout(
                     uiState = uiState,
                     onTogglePlayPause = viewModel::togglePlayPause,
                     onSeekRelative = viewModel::seekRelative,
+                    onPrevSentence = viewModel::previousSentence,
+                    onNextSentence = viewModel::nextSentence,
                     onSeekTo = viewModel::seekTo,
                     onPrevVideo = viewModel::playPreviousInPlaylist,
                     onNextVideo = viewModel::playNextInPlaylist,
@@ -553,7 +554,7 @@ private fun PortraitStudyPlayerLayout(
                 )
             }
 
-            // 6. Bottom 4-Action Bar (matches reference screenshot layout & visual weight)
+            // 7. Bottom 4-Action Bar (swapped bottom-right to Replay Current Sentence)
             HorizontalDivider(color = AppColors.Divider, thickness = 0.8.dp)
             Row(
                 modifier = Modifier
@@ -582,10 +583,10 @@ private fun PortraitStudyPlayerLayout(
                     onClick = { viewModel.toggleStudyPanel(ActiveStudyPanel.SHADOWING) }
                 )
                 BottomStudyButton(
-                    icon = Icons.Outlined.MoreHoriz,
-                    label = "更多",
+                    icon = Icons.Rounded.Replay,
+                    label = "重播本句",
                     active = false,
-                    onClick = onOpenMore
+                    onClick = { viewModel.restartCurrentSentenceOrVideo() }
                 )
             }
         }
@@ -733,6 +734,8 @@ private fun PortraitBottomPlaybackControls(
     uiState: PlayerUiState,
     onTogglePlayPause: () -> Unit,
     onSeekRelative: (Long) -> Unit,
+    onPrevSentence: () -> Unit,
+    onNextSentence: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onPrevVideo: () -> Unit,
     onNextVideo: () -> Unit,
@@ -879,26 +882,27 @@ private fun PortraitBottomPlaybackControls(
             )
         }
 
-        // Row 3: Centered thumb-friendly transport controls (-5s | Play/Pause | +5s)
+        // Row 3: 5-button transport row (上一句 | -5秒 | 播放/暂停 | +5秒 | 下一句)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { onSeekRelative(-5_000L) }, modifier = Modifier.size(42.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Replay5,
-                    contentDescription = "后退5秒",
-                    tint = AppColors.TextPrimary,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
+            TransportActionButton(
+                icon = Icons.Rounded.SkipPrevious,
+                label = "上一句",
+                onClick = onPrevSentence
+            )
 
-            Spacer(modifier = Modifier.width(26.dp))
+            TransportActionButton(
+                icon = Icons.Rounded.Replay5,
+                label = "-5秒",
+                onClick = { onSeekRelative(-5_000L) }
+            )
 
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(AppColors.SurfaceElevated)
                     .border(1.dp, AppColors.Divider, CircleShape)
@@ -913,17 +917,46 @@ private fun PortraitBottomPlaybackControls(
                 )
             }
 
-            Spacer(modifier = Modifier.width(26.dp))
+            TransportActionButton(
+                icon = Icons.Rounded.Forward5,
+                label = "+5秒",
+                onClick = { onSeekRelative(5_000L) }
+            )
 
-            IconButton(onClick = { onSeekRelative(5_000L) }, modifier = Modifier.size(42.dp)) {
-                Icon(
-                    imageVector = Icons.Rounded.Forward5,
-                    contentDescription = "快进5秒",
-                    tint = AppColors.TextPrimary,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
+            TransportActionButton(
+                icon = Icons.Rounded.SkipNext,
+                label = "下一句",
+                onClick = onNextSentence
+            )
         }
+    }
+}
+
+@Composable
+private fun TransportActionButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = AppColors.TextPrimary,
+            modifier = Modifier.size(24.dp)
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = AppColors.TextTertiary,
+            fontSize = 10.sp
+        )
     }
 }
 

@@ -53,7 +53,6 @@ fun MoreSettingsSheet(
     onSelectVolumeBoost: (Float) -> Unit,
     onChangePrimarySubtitleSize: (Float) -> Unit,
     onChangeSecondarySubtitleSize: (Float) -> Unit,
-    onSelectSubtitleSizePreset: (Float, Float) -> Unit,
     onChangeFullscreenSubtitlePosition: (Float) -> Unit,
     onChangeFullscreenSubtitleBgAlpha: (Float) -> Unit,
     onToggleBackgroundPlayback: (Boolean) -> Unit,
@@ -68,24 +67,6 @@ fun MoreSettingsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val speedOptions = listOf(0.5f, 0.75f, 0.85f, 1.0f, 1.25f, 1.5f, 2.0f)
     val volumeBoostOptions = listOf(1.0f, 1.5f, 2.0f, 3.0f, 4.0f)
-    val sizePresets = listOf(
-        Triple("小", 18f, 14f),
-        Triple("标准", 23f, 17f),
-        Triple("大", 27f, 20f),
-        Triple("超大", 32f, 23f)
-    )
-    val positionPresets = listOf(
-        "最顶部" to 0.0f,
-        "偏上" to 0.22f,
-        "避让" to 0.72f,
-        "最底部" to 1.0f
-    )
-    val bgAlphaPresets = listOf(
-        "全透明" to 0.0f,
-        "淡黑 30%" to 0.30f,
-        "半透 60%" to 0.60f,
-        "深黑 90%" to 0.90f
-    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -126,26 +107,10 @@ fun MoreSettingsSheet(
                 }
             }
 
-            // 2. Subtitle Font Size (presets + independent primary/secondary sliders)
+            // 2. Subtitle Font Size (clean +/- steppers)
             SectionBlock(
                 title = "字幕文字大小 (主 ${uiState.primarySubtitleSizeSp.roundToInt()}sp / 译 ${uiState.secondarySubtitleSizeSp.roundToInt()}sp)"
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    sizePresets.forEach { (label, pSp, sSp) ->
-                        val selected = kotlin.math.abs(uiState.primarySubtitleSizeSp - pSp) < 0.6f &&
-                            kotlin.math.abs(uiState.secondarySubtitleSizeSp - sSp) < 0.6f
-                        OptionChip(
-                            label = label,
-                            selected = selected,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onSelectSubtitleSizePreset(pSp, sSp) }
-                        )
-                    }
-                }
-
                 // Primary subtitle +/- stepper (14sp..36sp)
                 StepperRow(
                     label = "主字幕",
@@ -167,24 +132,10 @@ fun MoreSettingsSheet(
                 )
             }
 
-            // 3. Fullscreen Subtitle Vertical Position (presets + +/- stepper)
+            // 3. Fullscreen Subtitle Vertical Position (clean +/- stepper)
             SectionBlock(
                 title = "全屏翻译字幕位置 (${(uiState.fullscreenSubtitlePosition * 100).roundToInt()}% · 全屏也可直接上下拖动)"
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    positionPresets.forEach { (label, pos) ->
-                        val selected = kotlin.math.abs(uiState.fullscreenSubtitlePosition - pos) < 0.04f
-                        OptionChip(
-                            label = label,
-                            selected = selected,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onChangeFullscreenSubtitlePosition(pos) }
-                        )
-                    }
-                }
                 val posPct = (uiState.fullscreenSubtitlePosition * 100).roundToInt()
                 StepperRow(
                     label = "位置微调",
@@ -200,24 +151,10 @@ fun MoreSettingsSheet(
                 )
             }
 
-            // 4. Fullscreen Subtitle Background Opacity (presets + +/- stepper)
+            // 4. Fullscreen Subtitle Background Opacity (clean +/- stepper)
             SectionBlock(
                 title = "全屏字幕背景不透明度 (${(uiState.fullscreenSubtitleBgAlpha * 100).roundToInt()}%)"
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    bgAlphaPresets.forEach { (label, alpha) ->
-                        val selected = kotlin.math.abs(uiState.fullscreenSubtitleBgAlpha - alpha) < 0.04f
-                        OptionChip(
-                            label = label,
-                            selected = selected,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onChangeFullscreenSubtitleBgAlpha(alpha) }
-                        )
-                    }
-                }
                 val alphaPct = (uiState.fullscreenSubtitleBgAlpha * 100).roundToInt()
                 StepperRow(
                     label = "透明度调节",
