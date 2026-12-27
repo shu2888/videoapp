@@ -148,6 +148,14 @@ class PreferencesStore(context: Context) {
         prefs.edit().putFloat(KEY_FULLSCREEN_SUB_POS, position.coerceIn(0.0f, 1.0f)).apply()
     }
 
+    fun getBackgroundPlaybackEnabled(): Boolean {
+        return prefs.getBoolean(KEY_BACKGROUND_PLAYBACK, true)
+    }
+
+    fun saveBackgroundPlaybackEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BACKGROUND_PLAYBACK, enabled).apply()
+    }
+
     companion object {
         const val DEFAULT_PRIMARY_SUB_SIZE_SP = 23f
         const val DEFAULT_SECONDARY_SUB_SIZE_SP = 17f
@@ -164,5 +172,6 @@ class PreferencesStore(context: Context) {
         private const val KEY_PRIMARY_SUB_SIZE = "primary_sub_size_sp"
         private const val KEY_SECONDARY_SUB_SIZE = "secondary_sub_size_sp"
         private const val KEY_FULLSCREEN_SUB_POS = "fullscreen_sub_pos"
+        private const val KEY_BACKGROUND_PLAYBACK = "background_playback_enabled"
     }
 }

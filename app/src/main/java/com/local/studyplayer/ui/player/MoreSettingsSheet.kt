@@ -27,6 +27,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -53,6 +55,7 @@ fun MoreSettingsSheet(
     onChangeSecondarySubtitleSize: (Float) -> Unit,
     onSelectSubtitleSizePreset: (Float, Float) -> Unit,
     onChangeFullscreenSubtitlePosition: (Float) -> Unit,
+    onToggleBackgroundPlayback: (Boolean) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
@@ -310,6 +313,44 @@ fun MoreSettingsSheet(
                         }
                     }
                 }
+            }
+
+            // Background playback toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(AppColors.Background)
+                    .border(1.dp, AppColors.Divider, RoundedCornerShape(12.dp))
+                    .clickable { onToggleBackgroundPlayback(!uiState.backgroundPlaybackEnabled) }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "后台播放",
+                        color = AppColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "锁屏或切换其他应用时继续播放音频（支持通知栏控制）",
+                        color = AppColors.TextTertiary,
+                        fontSize = 11.sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Switch(
+                    checked = uiState.backgroundPlaybackEnabled,
+                    onCheckedChange = onToggleBackgroundPlayback,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = AppColors.Background,
+                        checkedTrackColor = AppColors.Accent,
+                        uncheckedThumbColor = AppColors.TextSecondary,
+                        uncheckedTrackColor = AppColors.SurfaceElevated
+                    )
+                )
             }
 
             HorizontalDivider(color = AppColors.Divider)

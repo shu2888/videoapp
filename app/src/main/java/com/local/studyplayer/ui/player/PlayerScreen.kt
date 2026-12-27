@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import android.view.View
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -140,6 +142,36 @@ fun PlayerScreen(
         }
     }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Service still works even if user declines notification */ }
+
+    // Request notification permission once on Android 13+ so lock-screen/status-bar background controls show up
+    LaunchedEffect(uiState.backgroundPlaybackEnabled) {
+        if (uiState.backgroundPlaybackEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    // Keep screen awake whenever video is actively playing; allow sleep when paused or exited
+    DisposableEffect(uiState.isPlaying, activity) {
+        val window = activity?.window
+        if (uiState.isPlaying) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     // Auto-hide video overlay controls after 3 seconds while playing
     LaunchedEffect(showControlsOverlay, uiState.isPlaying) {
         if (showControlsOverlay && uiState.isPlaying) {
@@ -148,11 +180,11 @@ fun PlayerScreen(
         }
     }
 
-    // Pause cleanly when app moves to background
+    // Support background playback when app moves to background or screen is manually locked
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                viewModel.pauseForBackground()
+                viewModel.onAppBackgrounded()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -192,7 +224,7 @@ fun PlayerScreen(
             isFullscreen -> isFullscreen = false
             uiState.activePanel != ActiveStudyPanel.NONE -> viewModel.toggleStudyPanel(ActiveStudyPanel.NONE)
             else -> {
-                viewModel.pauseForBackground()
+                viewModel.stopForExitPlayer()
                 onBack()
             }
         }
@@ -220,7 +252,7 @@ fun PlayerScreen(
             showOverlay = showControlsOverlay,
             onToggleOverlay = { showControlsOverlay = !showControlsOverlay },
             onBack = {
-                viewModel.pauseForBackground()
+                viewModel.stopForExitPlayer()
                 onBack()
             },
             onOpenTranscript = { showTranscriptSheet = true },
@@ -266,6 +298,7 @@ fun PlayerScreen(
             onChangeSecondarySubtitleSize = viewModel::setSecondarySubtitleSizeSp,
             onSelectSubtitleSizePreset = viewModel::applySubtitleSizePreset,
             onChangeFullscreenSubtitlePosition = viewModel::setFullscreenSubtitlePosition,
+            onToggleBackgroundPlayback = viewModel::setBackgroundPlaybackEnabled,
             onSelectSpeed = viewModel::setPlaybackSpeed,
             onAdjustOffset = viewModel::adjustSubtitleOffset,
             onResetOffset = viewModel::resetSubtitleOffset,
@@ -431,6 +464,7 @@ private fun PortraitStudyPlayerLayout(
                         if (playerView.player !== viewModel.exoPlayer) {
                             playerView.player = viewModel.exoPlayer
                         }
+                        playerView.keepScreenOn = uiState.isPlaying
                         playerView.subtitleView?.visibility = View.GONE
                     },
                     modifier = Modifier.fillMaxSize()
@@ -1369,6 +1403,7 @@ private fun FullscreenPlayerLayout(
             },
             update = { pv ->
                 if (pv.player !== viewModel.exoPlayer) pv.player = viewModel.exoPlayer
+                pv.keepScreenOn = uiState.isPlaying
                 pv.subtitleView?.visibility = View.GONE
             },
             modifier = Modifier.fillMaxSize()

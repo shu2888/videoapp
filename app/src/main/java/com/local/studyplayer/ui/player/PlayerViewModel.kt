@@ -28,6 +28,8 @@ import com.local.studyplayer.data.model.SubtitleCue
 import com.local.studyplayer.data.model.SubtitleDisplayMode
 import com.local.studyplayer.data.model.VideoItem
 import com.local.studyplayer.data.subtitle.SubtitleParser
+import com.local.studyplayer.service.BackgroundPlaybackBridge
+import com.local.studyplayer.service.BackgroundPlaybackService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +55,7 @@ data class PlayerUiState(
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
     val volumeBoost: Float = VolumeBoostAudioProcessor.DEFAULT_GAIN,
+    val backgroundPlaybackEnabled: Boolean = true,
     val isFavorite: Boolean = false,
 
     // Subtitles
@@ -129,6 +132,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         ExoPlayer.Builder(application, renderersFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setHandleAudioBecomingNoisy(true)
             .build()
             .apply {
                 volume = 1.0f
@@ -142,7 +147,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             secondarySubtitleSizeSp = prefs.getSecondarySubtitleSizeSp(),
             fullscreenSubtitlePosition = prefs.getFullscreenSubtitlePosition(),
             playbackSpeed = prefs.getPlaybackSpeed(),
-            volumeBoost = initialVolumeBoost
+            volumeBoost = initialVolumeBoost,
+            backgroundPlaybackEnabled = prefs.getBackgroundPlaybackEnabled()
         )
     )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -156,6 +162,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var playRecordingAfterClip: Boolean = false
     private var lastAutoPausedCueIndex: Int = -1
 
+    private val backgroundBridge = object : BackgroundPlaybackBridge {
+        override fun getCurrentTitle(): String = _uiState.value.video?.title ?: "本地影听"
+        override fun isCurrentlyPlaying(): Boolean = exoPlayer.isPlaying
+        override fun onNotificationTogglePlayPause() {
+            togglePlayPause()
+        }
+        override fun onNotificationRewind() {
+            seekRelative(-5_000L)
+        }
+        override fun onNotificationStop() {
+            persistCurrentPosition()
+            if (exoPlayer.isPlaying) {
+                exoPlayer.pause()
+            }
+        }
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
             attachLoudnessEnhancer(audioSessionId)
@@ -166,6 +189,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (!isPlaying) {
                 persistCurrentPosition()
             }
+            syncBackgroundService(isPlaying = isPlaying)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -243,6 +267,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
+        BackgroundPlaybackService.activeBridge = backgroundBridge
         exoPlayer.addListener(playerListener)
         exoPlayer.playbackParameters = PlaybackParameters(_uiState.value.playbackSpeed)
         attachLoudnessEnhancer(exoPlayer.audioSessionId)
@@ -394,12 +419,65 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun pauseForBackground() {
+    fun onAppBackgrounded() {
         persistCurrentPosition()
+        stopShadowingIfActive()
+        if (_uiState.value.backgroundPlaybackEnabled) {
+            if (exoPlayer.isPlaying) {
+                syncBackgroundService(isPlaying = true)
+            }
+        } else {
+            if (exoPlayer.isPlaying) {
+                exoPlayer.pause()
+            }
+            BackgroundPlaybackService.stop(app)
+        }
+    }
+
+    fun stopForExitPlayer() {
+        persistCurrentPosition()
+        stopShadowingIfActive()
         if (exoPlayer.isPlaying) {
             exoPlayer.pause()
         }
-        stopShadowingIfActive()
+        BackgroundPlaybackService.stop(app)
+    }
+
+    fun setBackgroundPlaybackEnabled(enabled: Boolean) {
+        prefs.saveBackgroundPlaybackEnabled(enabled)
+        _uiState.update { it.copy(backgroundPlaybackEnabled = enabled) }
+        if (enabled) {
+            if (exoPlayer.isPlaying) {
+                syncBackgroundService(isPlaying = true)
+            }
+            showMessage("已开启后台播放（切出或锁屏继续听音频）")
+        } else {
+            BackgroundPlaybackService.stop(app)
+            showMessage("已关闭后台播放")
+        }
+    }
+
+    private fun syncBackgroundService(isPlaying: Boolean) {
+        val state = _uiState.value
+        val video = state.video ?: return
+        if (!state.backgroundPlaybackEnabled) {
+            BackgroundPlaybackService.stop(app)
+            return
+        }
+        if (isPlaying) {
+            BackgroundPlaybackService.startOrUpdate(
+                context = app,
+                title = video.title,
+                isPlaying = true
+            )
+        } else {
+            // Only update notification as paused if foreground service is already active
+            BackgroundPlaybackService.updateIfRunning(
+                context = app,
+                title = video.title,
+                isPlaying = false
+            )
+        }
     }
 
     fun seekTo(positionMs: Long) {
@@ -870,6 +948,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         recordingTimerJob?.cancel()
         shadowingRecorder.release()
         releaseLoudnessEnhancer()
+        if (BackgroundPlaybackService.activeBridge === backgroundBridge) {
+            BackgroundPlaybackService.activeBridge = null
+        }
+        BackgroundPlaybackService.stop(app)
         exoPlayer.removeListener(playerListener)
         exoPlayer.release()
         super.onCleared()
