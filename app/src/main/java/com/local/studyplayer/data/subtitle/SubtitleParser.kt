@@ -382,4 +382,32 @@ object SubtitleParser {
     private fun toMillis(h: Long, m: Long, s: Long, ms: Long): Long {
         return ((h * 60 + m) * 60 + s) * 1000 + ms
     }
+
+    fun toSrtString(cues: List<SubtitleCue>): String {
+        val sb = StringBuilder()
+        cues.forEachIndexed { idx, cue ->
+            sb.append(idx + 1).append('\n')
+            sb.append(formatSrtTime(cue.startMs))
+                .append(" --> ")
+                .append(formatSrtTime(cue.endMs))
+                .append('\n')
+            if (cue.primaryText.isNotBlank()) {
+                sb.append(cue.primaryText.trim()).append('\n')
+            }
+            if (cue.secondaryText.isNotBlank()) {
+                sb.append(cue.secondaryText.trim()).append('\n')
+            }
+            sb.append('\n')
+        }
+        return sb.toString()
+    }
+
+    private fun formatSrtTime(ms: Long): String {
+        val safe = ms.coerceAtLeast(0L)
+        val hours = safe / 3_600_000L
+        val minutes = (safe % 3_600_000L) / 60_000L
+        val seconds = (safe % 60_000L) / 1000L
+        val millis = safe % 1000L
+        return String.format(java.util.Locale.US, "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
+    }
 }

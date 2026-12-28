@@ -149,10 +149,6 @@ class PreferencesStore(context: Context) {
         return try {
             val obj = JSONObject(raw)
             com.local.studyplayer.data.model.AiApiConfig(
-                asrBaseUrl = obj.optString("asrBaseUrl", "https://api.siliconflow.cn/v1"),
-                asrApiKey = obj.optString("asrApiKey", ""),
-                asrModel = obj.optString("asrModel", "FunAudioLLM/SenseVoiceSmall"),
-                sourceLanguage = obj.optString("sourceLanguage", "auto"),
                 baiduAppId = obj.optString("baiduAppId", ""),
                 baiduSecretKey = obj.optString("baiduSecretKey", "")
             )
@@ -163,10 +159,6 @@ class PreferencesStore(context: Context) {
 
     fun saveAiApiConfig(config: com.local.studyplayer.data.model.AiApiConfig) {
         val obj = JSONObject().apply {
-            put("asrBaseUrl", config.asrBaseUrl.trim().trimEnd('/'))
-            put("asrApiKey", config.asrApiKey.trim())
-            put("asrModel", config.asrModel.trim())
-            put("sourceLanguage", config.sourceLanguage.trim().ifBlank { "auto" })
             put("baiduAppId", config.baiduAppId.trim())
             put("baiduSecretKey", config.baiduSecretKey.trim())
         }

@@ -20,14 +20,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SkipNext
@@ -66,8 +64,6 @@ fun MoreSettingsSheet(
     onToggleBackgroundPlayback: (Boolean) -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
-    onGenerateAiSubtitles: () -> Unit,
-    onOpenAiConfig: () -> Unit,
     onExportSrt: () -> Unit,
     onPickExternalSubtitle: () -> Unit,
     onSelectEmbeddedTrack: (EmbeddedSubtitleTrack?) -> Unit,
@@ -198,7 +194,7 @@ fun MoreSettingsSheet(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = "读到哪个单词自动套绿框（支持 VTT/ASS/Whisper 词级时间及 SRT 智能估算）",
+                            text = "读到哪个单词自动套绿框（支持 VTT/ASS 词级时间及 SRT 智能估算）",
                             color = AppColors.TextTertiary,
                             fontSize = 11.sp
                         )
@@ -419,39 +415,6 @@ fun MoreSettingsSheet(
             }
 
             HorizontalDivider(color = AppColors.Divider)
-
-            // AI Speech Recognition & Baidu Subtitle Translation
-            SectionBlock(title = "语音识别 + 百度翻译字幕") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ActionCardButton(
-                        icon = Icons.Outlined.AutoAwesome,
-                        title = if (uiState.isGeneratingAiSubtitles) "正在生成字幕..." else "AI 生成双语字幕",
-                        subtitle = if (uiState.aiApiConfig.isConfigured) {
-                            "${uiState.aiApiConfig.asrModel.substringAfterLast('/')} + 百度翻译"
-                        } else {
-                            "点击先配置接口"
-                        },
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onDismiss()
-                            onGenerateAiSubtitles()
-                        }
-                    )
-                    ActionCardButton(
-                        icon = Icons.Outlined.Tune,
-                        title = "配置识别与翻译",
-                        subtitle = if (uiState.aiApiConfig.isBaiduTranslateConfigured) "百度翻译已配 · 点击修改" else "填百度 APP ID & 密钥",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onDismiss()
-                            onOpenAiConfig()
-                        }
-                    )
-                }
-            }
 
             // External Subtitle File Picker & Export / Fullscreen
             Row(

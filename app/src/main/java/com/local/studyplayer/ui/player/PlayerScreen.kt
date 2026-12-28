@@ -103,7 +103,6 @@ fun PlayerScreen(
     var showControlsOverlay by remember { mutableStateOf(false) }
     var showTranscriptSheet by remember { mutableStateOf(false) }
     var showMoreSheet by remember { mutableStateOf(false) }
-    var showAiConfigDialog by remember { mutableStateOf(false) }
     var showTranslateSheet by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
 
@@ -120,14 +119,6 @@ fun PlayerScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.exportCurrentSubtitlesToUri(uri)
-        }
-    }
-
-    val triggerAiGeneration: () -> Unit = {
-        if (uiState.aiApiConfig.isConfigured) {
-            viewModel.generateAiSubtitles()
-        } else {
-            showAiConfigDialog = true
         }
     }
 
@@ -286,7 +277,6 @@ fun PlayerScreen(
             onOpenMore = { showMoreSheet = true },
             onToggleFullscreen = { isFullscreen = true },
             onPickSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
-            onGenerateAiSubtitles = triggerAiGeneration,
             onToggleShadowingRecord = {
                 if (uiState.isRecording) {
                     viewModel.stopShadowingRecording()
@@ -349,8 +339,6 @@ fun PlayerScreen(
             onToggleBackgroundPlayback = viewModel::setBackgroundPlaybackEnabled,
             onAdjustOffset = viewModel::adjustSubtitleOffset,
             onResetOffset = viewModel::resetSubtitleOffset,
-            onGenerateAiSubtitles = triggerAiGeneration,
-            onOpenAiConfig = { showAiConfigDialog = true },
             onExportSrt = {
                 val baseName = uiState.video?.title?.ifBlank { "subtitle" } ?: "subtitle"
                 exportSrtLauncher.launch("$baseName.srt")
@@ -366,22 +354,6 @@ fun PlayerScreen(
             onPrevVideo = viewModel::playPreviousInPlaylist,
             onNextVideo = viewModel::playNextInPlaylist,
             onDismiss = { showMoreSheet = false }
-        )
-    }
-
-    if (showAiConfigDialog) {
-        AiConfigDialog(
-            initialConfig = uiState.aiApiConfig,
-            onSave = { config ->
-                viewModel.saveAiApiConfig(config)
-                showAiConfigDialog = false
-            },
-            onSaveAndGenerate = { config ->
-                viewModel.saveAiApiConfig(config)
-                showAiConfigDialog = false
-                viewModel.generateAiSubtitles()
-            },
-            onDismiss = { showAiConfigDialog = false }
         )
     }
 }

@@ -80,30 +80,6 @@ class WordTimingEngineTest {
     }
 
     @Test
-    fun whisperVerboseJson_attachesExactWordTimingsToSegments() {
-        val json = """
-            {
-              "segments": [
-                {"start": 1.0, "end": 3.0, "text": "Yes, I am meeting"}
-              ],
-              "words": [
-                {"word": "Yes,", "start": 1.0, "end": 1.35},
-                {"word": "I", "start": 1.35, "end": 1.55},
-                {"word": "am", "start": 1.55, "end": 1.80},
-                {"word": "meeting", "start": 1.80, "end": 2.90}
-              ]
-            }
-        """.trimIndent()
-
-        val cues = AiSubtitleGenerator.parseTranscriptionResponse(json, chunkStartOffsetMs = 10_000L, chunkDurationMs = 5_000L)
-        assertEquals(1, cues.size)
-        val resolved = WordTimingEngine.resolveWordTimings(cues[0])
-        assertEquals(4, resolved.size)
-        assertEquals(11_800L, resolved[3].startMs)
-        assertEquals(3, WordTimingEngine.findActiveWordIndex(resolved, 12_100L))
-    }
-
-    @Test
     fun resolveWordTimings_fallsBackCleanlyForPlainSrtCue() {
         val cue = SubtitleCue(
             index = 0,

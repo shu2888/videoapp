@@ -39,7 +39,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -176,7 +175,6 @@ internal fun TranscriptStudyPortraitLayout(
     onOpenMore: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onPickSubtitle: () -> Unit,
-    onGenerateAiSubtitles: () -> Unit,
     onToggleShadowingRecord: () -> Unit
 ) {
     val palette = if (uiState.playerDarkTheme) TranscriptPalette.Dark else TranscriptPalette.Light
@@ -333,8 +331,6 @@ internal fun TranscriptStudyPortraitLayout(
                         onOpenTranslate()
                     },
                     onPickSubtitle = onPickSubtitle,
-                    onGenerateAiSubtitles = onGenerateAiSubtitles,
-                    onCancelAiGeneration = viewModel::cancelAiSubtitleGeneration,
                     onRestoreSubtitles = viewModel::toggleSubtitlesVisible
                 )
             }
@@ -454,8 +450,6 @@ private fun SyncedTranscriptStage(
     onCueClick: (SubtitleCue, Boolean) -> Unit,
     onWordClick: (cueIndex: Int, tokenIndex: Int, rawToken: String) -> Unit,
     onPickSubtitle: () -> Unit,
-    onGenerateAiSubtitles: () -> Unit,
-    onCancelAiGeneration: () -> Unit,
     onRestoreSubtitles: () -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -469,46 +463,6 @@ private fun SyncedTranscriptStage(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (uiState.isGeneratingAiSubtitles) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.activeCueBg)
-                    .border(1.dp, palette.primaryGreen.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                CircularProgressIndicator(
-                    color = palette.primaryGreen,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = uiState.aiGenerationStatus.ifBlank { "AI 正在生成双语字幕..." },
-                    color = palette.primaryText,
-                    fontSize = 13.sp,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "取消",
-                    color = palette.secondaryText,
-                    fontSize = 12.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(palette.chipBg)
-                        .border(1.dp, palette.divider, RoundedCornerShape(8.dp))
-                        .clickable(onClick = onCancelAiGeneration)
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                )
-            }
-        }
-
         when {
             uiState.subtitleDisplayMode == SubtitleDisplayMode.HIDDEN -> {
                 Box(
@@ -625,36 +579,10 @@ private fun SyncedTranscriptStage(
                             fontSize = 14.sp
                         )
                         Spacer(modifier = Modifier.height(14.dp))
-                        if (!uiState.isGeneratingAiSubtitles) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .background(palette.primaryGreen)
-                                    .clickable(onClick = onGenerateAiSubtitles)
-                                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "AI 语音识别翻译中文并匹配字幕",
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(10.dp))
-                        }
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(22.dp))
-                                .background(palette.surfaceSoft)
-                                .border(1.dp, palette.divider, RoundedCornerShape(22.dp))
+                                .background(palette.primaryGreen)
                                 .clickable(onClick = onPickSubtitle)
                                 .padding(horizontal = 18.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -662,14 +590,15 @@ private fun SyncedTranscriptStage(
                             Icon(
                                 imageVector = Icons.Outlined.Subtitles,
                                 contentDescription = null,
-                                tint = palette.primaryText,
+                                tint = Color.White,
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "手动加载字幕 (.srt / .vtt / .ass)",
-                                color = palette.primaryText,
-                                fontSize = 13.sp
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }

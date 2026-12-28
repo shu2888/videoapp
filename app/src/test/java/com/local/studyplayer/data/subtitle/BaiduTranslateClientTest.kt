@@ -8,112 +8,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class AiSubtitleGeneratorTest {
-
-    @Test
-    fun parseTranscriptionResponse_shiftsSrtTimestampsByChunkOffset() {
-        val srt = """
-            1
-            00:00:01,000 --> 00:00:03,500
-            Welcome back everyone.
-        """.trimIndent()
-
-        val cues = AiSubtitleGenerator.parseTranscriptionResponse(
-            responseBody = srt,
-            chunkStartOffsetMs = 60_000L,
-            chunkDurationMs = 10_000L
-        )
-        assertEquals(1, cues.size)
-        assertEquals(61_000L, cues[0].startMs)
-        assertEquals(63_500L, cues[0].endMs)
-        assertEquals("Welcome back everyone.", cues[0].primaryText)
-    }
-
-    @Test
-    fun parseTranscriptionResponse_parsesVerboseJsonSegments() {
-        val json = """
-            {
-              "text": "Hello world. How are you?",
-              "segments": [
-                {"start": 0.5, "end": 2.0, "text": " Hello world. "},
-                {"start": 2.2, "end": 4.1, "text": "How are you?"}
-              ]
-            }
-        """.trimIndent()
-
-        val cues = AiSubtitleGenerator.parseTranscriptionResponse(
-            responseBody = json,
-            chunkStartOffsetMs = 10_000L,
-            chunkDurationMs = 5_000L
-        )
-        assertEquals(2, cues.size)
-        assertEquals(10_500L, cues[0].startMs)
-        assertEquals(12_000L, cues[0].endMs)
-        assertEquals("Hello world.", cues[0].primaryText)
-        assertEquals(12_200L, cues[1].startMs)
-        assertEquals("How are you?", cues[1].primaryText)
-    }
-
-    @Test
-    fun parseTranscriptionResponse_returnsEmptyForSilentJsonAndSplitsCjkSentences() {
-        val silent = AiSubtitleGenerator.parseTranscriptionResponse(
-            responseBody = """{"text": "   "}""",
-            chunkStartOffsetMs = 0L,
-            chunkDurationMs = 25_000L
-        )
-        assertTrue(silent.isEmpty())
-
-        val cjk = AiSubtitleGenerator.parseTranscriptionResponse(
-            responseBody = """{"text": "你好，欢迎回来。今天我们来学习英语！准备好了吗？"}""",
-            chunkStartOffsetMs = 25_000L,
-            chunkDurationMs = 15_000L
-        )
-        assertEquals(3, cjk.size)
-        assertEquals("你好，欢迎回来。", cjk[0].primaryText)
-        assertEquals("今天我们来学习英语！", cjk[1].primaryText)
-        assertEquals("准备好了吗？", cjk[2].primaryText)
-        assertEquals(25_000L, cjk[0].startMs)
-    }
-
-    @Test
-    fun normalizeEndpoint_autoInsertsV1ForBareHostsOnly() {
-        assertEquals(
-            "https://api.siliconflow.cn/v1/audio/transcriptions",
-            AiSubtitleGenerator.normalizeEndpoint("https://api.siliconflow.cn", "audio/transcriptions")
-        )
-        assertEquals(
-            "https://api.siliconflow.cn/v1/audio/transcriptions",
-            AiSubtitleGenerator.normalizeEndpoint("https://api.siliconflow.cn/v1/", "audio/transcriptions")
-        )
-        assertEquals(
-            "https://api.groq.com/openai/v1/audio/transcriptions",
-            AiSubtitleGenerator.normalizeEndpoint("https://api.groq.com/openai/v1", "audio/transcriptions")
-        )
-    }
-
-    @Test
-    fun isNonTimestampAsr_distinguishesSiliconFlowFromWhisper() {
-        assertTrue(
-            AiSubtitleGenerator.isNonTimestampAsr(
-                AiApiConfig(
-                    asrBaseUrl = "https://api.siliconflow.cn/v1",
-                    asrModel = "FunAudioLLM/SenseVoiceSmall"
-                )
-            )
-        )
-        assertFalse(
-            AiSubtitleGenerator.isNonTimestampAsr(
-                AiApiConfig(
-                    asrBaseUrl = "https://api.groq.com/openai/v1",
-                    asrModel = "whisper-large-v3-turbo"
-                )
-            )
-        )
-    }
+class BaiduTranslateClientTest {
 
     @Test
     fun baiduTranslate_computeSignMatchesOfficialBaiduVector() {
-        // Official Baidu Translate API documentation test vector
         val sign = BaiduTranslateClient.computeSign(
             appId = "2015063000000001",
             query = "apple",
@@ -147,26 +45,23 @@ class AiSubtitleGeneratorTest {
     }
 
     @Test
-    fun aiApiConfig_isBaiduTranslateConfiguredWorksIndependentlyOfAsr() {
-        val baiduOnly = AiApiConfig(
-            asrBaseUrl = "",
-            asrApiKey = "",
-            asrModel = "",
+    fun aiApiConfig_tracksBaiduCredentialsCleanly() {
+        val configured = AiApiConfig(
             baiduAppId = "202612280001",
             baiduSecretKey = "secret123"
         )
-        assertTrue(baiduOnly.isBaiduTranslateConfigured)
-        assertFalse(baiduOnly.isConfigured)
+        assertTrue(configured.isBaiduTranslateConfigured)
+        assertFalse(AiApiConfig().isBaiduTranslateConfigured)
     }
 
     @Test
-    fun aiSubtitleCache_roundTripsBilingualSrtCleanly() {
+    fun subtitleParser_toSrtStringRoundTripsBilingualSrtCleanly() {
         val cues = listOf(
             SubtitleCue(0, 1500L, 4200L, "Do you mind?", "你介意吗？"),
             SubtitleCue(1, 5000L, 7800L, "Not at all.", "一点也不介意。")
         )
-        val srt = AiSubtitleCache.toSrtString(cues)
-        val parsed = SubtitleParser.parseText(srt, "cached.srt")
+        val srt = SubtitleParser.toSrtString(cues)
+        val parsed = SubtitleParser.parseText(srt, "exported.srt")
         assertEquals(2, parsed.size)
         assertEquals("Do you mind?", parsed[0].primaryText)
         assertEquals("你介意吗？", parsed[0].secondaryText)

@@ -22,8 +22,6 @@ import com.local.studyplayer.data.model.SubtitleCue
 import com.local.studyplayer.data.model.SubtitleDisplayMode
 import com.local.studyplayer.data.model.VideoItem
 import com.local.studyplayer.data.model.WordTiming
-import com.local.studyplayer.data.subtitle.AiSubtitleCache
-import com.local.studyplayer.data.subtitle.AiSubtitleGenerator
 import com.local.studyplayer.data.subtitle.BaiduTranslateClient
 import com.local.studyplayer.data.subtitle.SubtitleParser
 import com.local.studyplayer.data.subtitle.WordTimingEngine
@@ -78,10 +76,8 @@ data class PlayerUiState(
     val subtitleOffsetMs: Long = 0L,
     val bookmarkedCueIndices: Set<Int> = emptySet(),
 
-    // AI Speech-to-Subtitle & Baidu Translate state
+    // Baidu Translate credentials (manual word/sentence lookup)
     val aiApiConfig: AiApiConfig = AiApiConfig(),
-    val isGeneratingAiSubtitles: Boolean = false,
-    val aiGenerationStatus: String = "",
 
     // Manual word/sentence translation panel state (Baidu Translate API)
     val manualTranslateInput: String = "",
@@ -166,7 +162,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var tickerJob: Job? = null
     private var recordingTimerJob: Job? = null
     private var messageClearJob: Job? = null
-    private var aiSubtitleJob: Job? = null
     private var manualTranslateJob: Job? = null
 
     // Lightweight 1-cue cache so 40ms word-follow polling does zero allocations
@@ -289,8 +284,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun openVideo(video: VideoItem, playlist: List<VideoItem>) {
         persistCurrentPosition()
         stopShadowingIfActive()
-        aiSubtitleJob?.cancel()
-        aiSubtitleJob = null
         singleClipEndMs = null
         singleClipCueIndex = -1
         pinnedPausedCueIndex = -1
@@ -326,8 +319,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 selectedWordCueIndex = -1,
                 selectedWordTokenIndex = -1,
                 selectedWordText = "",
-                isGeneratingAiSubtitles = false,
-                aiGenerationStatus = "",
                 hasShadowingRecording = shadowingRecorder.hasRecording
             )
         }
@@ -340,7 +331,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         exoPlayer.playWhenReady = true
 
-        // Auto-load matched sidecar subtitle first; otherwise fall back to cached AI bilingual subtitle
+        // Auto-load matched sidecar subtitle in the same directory
         viewModelScope.launch {
             val attachment = video.matchedSubtitle
             if (attachment != null) {
@@ -348,94 +339,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 if (cues.isNotEmpty() && _uiState.value.video?.id == video.id) {
                     val label = if (attachment.secondaryName != null) "双外挂字幕" else attachment.primaryName
                     _uiState.update { it.copy(externalCues = cues, subtitleSourceLabel = label) }
-                    return@launch
-                }
-            }
-            val cached = withContext(Dispatchers.IO) { AiSubtitleCache.load(app, video) }
-            if (!cached.isNullOrEmpty() && _uiState.value.video?.id == video.id) {
-                _uiState.update {
-                    it.copy(
-                        externalCues = cached,
-                        subtitleSourceLabel = "AI 双语缓存"
-                    )
                 }
             }
         }
-    }
-
-    fun saveAiApiConfig(config: AiApiConfig) {
-        prefs.saveAiApiConfig(config)
-        val saved = prefs.getAiApiConfig()
-        _uiState.update { it.copy(aiApiConfig = saved) }
-        showMessage("AI 接口配置已保存")
-    }
-
-    fun generateAiSubtitles() {
-        val video = _uiState.value.video ?: return
-        val config = _uiState.value.aiApiConfig
-        if (!config.isConfigured) {
-            showMessage("请先在设置中配置 OpenAI 兼容接口和 API Key")
-            return
-        }
-
-        aiSubtitleJob?.cancel()
-        aiSubtitleJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isGeneratingAiSubtitles = true,
-                    aiGenerationStatus = "准备提取音频..."
-                )
-            }
-            try {
-                val cues = AiSubtitleGenerator.generateBilingualSubtitles(
-                    context = app,
-                    videoUri = video.uri,
-                    config = config,
-                    onProgress = { status ->
-                        _uiState.update { it.copy(aiGenerationStatus = status) }
-                    }
-                )
-                withContext(Dispatchers.IO) {
-                    AiSubtitleCache.save(app, video, cues)
-                }
-                if (_uiState.value.video?.id == video.id) {
-                    val mode = if (_uiState.value.subtitleDisplayMode == SubtitleDisplayMode.HIDDEN) {
-                        SubtitleDisplayMode.BILINGUAL
-                    } else {
-                        _uiState.value.subtitleDisplayMode
-                    }
-                    _uiState.update {
-                        it.copy(
-                            externalCues = cues,
-                            subtitleSourceLabel = "AI 双语字幕",
-                            subtitleOffsetMs = 0L,
-                            liveEmbeddedPrimary = "",
-                            liveEmbeddedSecondary = "",
-                            subtitleDisplayMode = mode,
-                            isGeneratingAiSubtitles = false,
-                            aiGenerationStatus = ""
-                        )
-                    }
-                    showMessage("AI 已生成并匹配 ${cues.size} 句双语字幕（已本地缓存）")
-                }
-            } catch (_: CancellationException) {
-                _uiState.update {
-                    it.copy(isGeneratingAiSubtitles = false, aiGenerationStatus = "")
-                }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(isGeneratingAiSubtitles = false, aiGenerationStatus = "")
-                }
-                showMessage("AI 生成失败：${e.localizedMessage ?: "请检查网络和接口配置"}")
-            }
-        }
-    }
-
-    fun cancelAiSubtitleGeneration() {
-        aiSubtitleJob?.cancel()
-        aiSubtitleJob = null
-        _uiState.update { it.copy(isGeneratingAiSubtitles = false, aiGenerationStatus = "") }
-        showMessage("已取消 AI 字幕生成")
     }
 
     fun exportCurrentSubtitlesToUri(targetUri: Uri) {
@@ -447,7 +353,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val srt = AiSubtitleCache.toSrtString(cues)
+                    val srt = SubtitleParser.toSrtString(cues)
                     app.contentResolver.openOutputStream(targetUri)?.use { os ->
                         os.write(srt.toByteArray(StandardCharsets.UTF_8))
                         os.flush()
@@ -1301,7 +1207,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         persistCurrentPosition()
         tickerJob?.cancel()
         recordingTimerJob?.cancel()
-        aiSubtitleJob?.cancel()
         manualTranslateJob?.cancel()
         shadowingRecorder.release()
         if (BackgroundPlaybackService.activeBridge === backgroundBridge) {
