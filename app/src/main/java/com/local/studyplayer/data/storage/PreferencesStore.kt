@@ -181,9 +181,18 @@ class PreferencesStore(context: Context) {
         prefs.edit().putBoolean(KEY_PLAYER_DARK_THEME, dark).apply()
     }
 
+    fun getFullscreenWordHighlightColor(): Long {
+        return prefs.getLong(KEY_FULLSCREEN_WORD_COLOR, DEFAULT_FULLSCREEN_WORD_COLOR)
+    }
+
+    fun saveFullscreenWordHighlightColor(argb: Long) {
+        prefs.edit().putLong(KEY_FULLSCREEN_WORD_COLOR, argb).apply()
+    }
+
     companion object {
         const val DEFAULT_FULLSCREEN_SUB_POS = 0.72f
         const val DEFAULT_FULLSCREEN_SUB_BG_ALPHA = 0.55f
+        const val DEFAULT_FULLSCREEN_WORD_COLOR = 0xFF2FE06FL
         const val BRIGHTNESS_FOLLOW_SYSTEM = -1.0f
 
         private const val PREFS_NAME = "local_study_player_prefs"
@@ -199,5 +208,6 @@ class PreferencesStore(context: Context) {
         private const val KEY_AI_API_CONFIG = "ai_api_config"
         private const val KEY_WORD_FOLLOW = "word_follow_enabled"
         private const val KEY_PLAYER_DARK_THEME = "player_dark_theme"
+        private const val KEY_FULLSCREEN_WORD_COLOR = "fullscreen_word_highlight_color"
     }
 }

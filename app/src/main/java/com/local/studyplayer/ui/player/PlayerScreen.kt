@@ -68,7 +68,9 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -85,6 +87,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.local.studyplayer.data.model.SubtitleDisplayMode
+import com.local.studyplayer.data.subtitle.WordTimingEngine
 import com.local.studyplayer.ui.common.FormatUtils
 import com.local.studyplayer.ui.theme.AppColors
 import kotlinx.coroutines.delay
@@ -334,6 +337,7 @@ fun PlayerScreen(
             onOpenTranscript = { showTranscriptSheet = true },
             onToggleFavorite = viewModel::toggleFavorite,
             onToggleWordFollow = viewModel::setWordFollowEnabled,
+            onChangeFullscreenWordHighlightColor = viewModel::setFullscreenWordHighlightColor,
             onTogglePlayerDarkTheme = viewModel::setPlayerDarkTheme,
             onPrevVideo = viewModel::playPreviousInPlaylist,
             onNextVideo = viewModel::playNextInPlaylist,
@@ -399,7 +403,8 @@ private fun VideoControlsOverlay(
     onCycleSubtitleMode: () -> Unit,
     onToggleSubtitlesVisible: () -> Unit,
     onCycleSubtitlePosition: () -> Unit,
-    onCycleSubtitleBgAlpha: () -> Unit
+    onCycleSubtitleBgAlpha: () -> Unit,
+    onCycleWordHighlightColor: () -> Unit
 ) {
     var isDraggingSlider by remember { mutableStateOf(false) }
     var sliderPos by remember { mutableFloatStateOf(0f) }
@@ -490,6 +495,34 @@ private fun VideoControlsOverlay(
                     .clickable(onClick = onCycleSubtitlePosition)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
+
+            if (!isSubtitleHidden && uiState.wordFollowEnabled) {
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // Quick fullscreen word highlight color cycler pill
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .clickable(onClick = onCycleWordHighlightColor)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(Color(uiState.fullscreenWordHighlightColor))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "词色",
+                        color = Color.White,
+                        fontSize = 11.sp
+                    )
+                }
+            }
 
             if (!isSubtitleHidden) {
                 Spacer(modifier = Modifier.width(6.dp))
@@ -702,11 +735,46 @@ private fun FullscreenPlayerLayout(
                     )
                 }
                 if (displayPrimary.isNotBlank()) {
+                    val wordRanges = remember(displayPrimary) {
+                        WordTimingEngine.findWordCharRanges(displayPrimary)
+                    }
+                    val activeWordRange = if (
+                        uiState.wordFollowEnabled &&
+                        uiState.hasExternalSubtitles &&
+                        uiState.activeCueIndex >= 0
+                    ) {
+                        wordRanges.getOrNull(uiState.activeWordIndex)
+                    } else {
+                        null
+                    }
+                    val highlightColor = Color(uiState.fullscreenWordHighlightColor)
+                    val annotatedPrimary = remember(
+                        displayPrimary,
+                        activeWordRange,
+                        uiState.fullscreenWordHighlightColor
+                    ) {
+                        buildAnnotatedString {
+                            append(displayPrimary)
+                            if (activeWordRange != null &&
+                                activeWordRange.first >= 0 &&
+                                activeWordRange.last < displayPrimary.length
+                            ) {
+                                addStyle(
+                                    style = SpanStyle(
+                                        color = highlightColor,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    start = activeWordRange.first,
+                                    end = activeWordRange.last + 1
+                                )
+                            }
+                        }
+                    }
                     Text(
-                        text = displayPrimary,
+                        text = annotatedPrimary,
                         color = Color.White,
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Normal,
                         textAlign = TextAlign.Center,
                         lineHeight = 19.sp,
                         style = TextStyle(shadow = textShadow)
@@ -744,7 +812,8 @@ private fun FullscreenPlayerLayout(
                 onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode,
                 onToggleSubtitlesVisible = viewModel::toggleSubtitlesVisible,
                 onCycleSubtitlePosition = viewModel::cycleFullscreenSubtitlePosition,
-                onCycleSubtitleBgAlpha = viewModel::cycleFullscreenSubtitleBgAlpha
+                onCycleSubtitleBgAlpha = viewModel::cycleFullscreenSubtitleBgAlpha,
+                onCycleWordHighlightColor = viewModel::cycleFullscreenWordHighlightColor
             )
         }
 

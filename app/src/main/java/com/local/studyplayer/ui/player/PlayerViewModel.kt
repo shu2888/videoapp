@@ -73,6 +73,7 @@ data class PlayerUiState(
     val subtitleDisplayMode: SubtitleDisplayMode = SubtitleDisplayMode.BILINGUAL,
     val fullscreenSubtitlePosition: Float = 0.72f,
     val fullscreenSubtitleBgAlpha: Float = 0.55f,
+    val fullscreenWordHighlightColor: Long = 0xFF2FE06FL,
     val subtitleOffsetMs: Long = 0L,
     val bookmarkedCueIndices: Set<Int> = emptySet(),
 
@@ -145,6 +146,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             subtitleDisplayMode = prefs.getSubtitleDisplayMode(),
             fullscreenSubtitlePosition = prefs.getFullscreenSubtitlePosition(),
             fullscreenSubtitleBgAlpha = prefs.getFullscreenSubtitleBgAlpha(),
+            fullscreenWordHighlightColor = prefs.getFullscreenWordHighlightColor(),
             screenBrightness = prefs.getScreenBrightness(),
             backgroundPlaybackEnabled = prefs.getBackgroundPlaybackEnabled(),
             wordFollowEnabled = prefs.getWordFollowEnabled(),
@@ -696,6 +698,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         showMessage(if (dark) "已切换深色精听主题" else "已切换浅色精听主题")
     }
 
+    fun setFullscreenWordHighlightColor(argb: Long, label: String? = null) {
+        val opaque = (argb and 0x00FFFFFFL) or 0xFF000000L
+        prefs.saveFullscreenWordHighlightColor(opaque)
+        _uiState.update { it.copy(fullscreenWordHighlightColor = opaque) }
+        val desc = label ?: formatColorHex(opaque)
+        showMessage("全屏逐词高亮色：$desc")
+    }
+
+    fun cycleFullscreenWordHighlightColor() {
+        val current = _uiState.value.fullscreenWordHighlightColor
+        val idx = FULLSCREEN_WORD_COLOR_PRESETS.indexOfFirst { it.argb == current }
+        val next = FULLSCREEN_WORD_COLOR_PRESETS[(idx + 1) % FULLSCREEN_WORD_COLOR_PRESETS.size]
+        setFullscreenWordHighlightColor(next.argb, next.name)
+    }
+
     private var lastVisibleSubtitleMode: SubtitleDisplayMode =
         prefs.getSubtitleDisplayMode().takeIf { it != SubtitleDisplayMode.HIDDEN }
             ?: SubtitleDisplayMode.BILINGUAL
@@ -1163,4 +1180,34 @@ internal fun cleanWordForLookup(rawToken: String): String {
         !(ch.isLetterOrDigit() || ch == '\'' || ch == '-' || ch == '’')
     }
     return stripped.ifBlank { trimmed }
+}
+
+data class WordHighlightColorPreset(
+    val name: String,
+    val argb: Long
+)
+
+internal val FULLSCREEN_WORD_COLOR_PRESETS: List<WordHighlightColorPreset> = listOf(
+    WordHighlightColorPreset("翠绿", 0xFF2FE06FL),
+    WordHighlightColorPreset("亮黄", 0xFFFFD54FL),
+    WordHighlightColorPreset("天蓝", 0xFF38BDF8L),
+    WordHighlightColorPreset("珊瑚橙", 0xFFFF8A4CL),
+    WordHighlightColorPreset("樱花粉", 0xFFF472B6L),
+    WordHighlightColorPreset("亮紫", 0xFFC084FCL),
+    WordHighlightColorPreset("纯白", 0xFFFFFFFFL)
+)
+
+internal fun parseHexColorOrNull(input: String): Long? {
+    val cleaned = input.trim().removePrefix("#").uppercase()
+    val rgbHex = when (cleaned.length) {
+        6 -> cleaned
+        8 -> cleaned.substring(2) // ignore user alpha and keep opaque
+        else -> return null
+    }
+    val rgb = rgbHex.toLongOrNull(16) ?: return null
+    return 0xFF000000L or (rgb and 0x00FFFFFFL)
+}
+
+internal fun formatColorHex(argb: Long): String {
+    return String.format("#%06X", argb and 0x00FFFFFFL)
 }

@@ -1,6 +1,8 @@
 package com.local.studyplayer.ui.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TranscriptWordTokenizerTest {
@@ -24,5 +26,32 @@ class TranscriptWordTokenizerTest {
         assertEquals("open-plan", cleanWordForLookup("(open-plan),"))
         assertEquals("world", cleanWordForLookup("world?!"))
         assertEquals("", cleanWordForLookup("   "))
+    }
+
+    @Test
+    fun parseHexColorOrNull_parsesValid6And8DigitHexAndRejectsInvalid() {
+        assertEquals(0xFFFF5722L, parseHexColorOrNull("#FF5722"))
+        assertEquals(0xFF2FE06FL, parseHexColorOrNull("2fe06f"))
+        assertEquals(0xFF38BDF8L, parseHexColorOrNull("  #8038BDF8  "))
+        assertNull(parseHexColorOrNull("#FFF"))
+        assertNull(parseHexColorOrNull("#GGGGGG"))
+        assertNull(parseHexColorOrNull(""))
+    }
+
+    @Test
+    fun formatColorHex_outputsUppercaseSixDigitRgbHex() {
+        assertEquals("#2FE06F", formatColorHex(0xFF2FE06FL))
+        assertEquals("#FFD54F", formatColorHex(0xFFFFD54FL))
+        assertEquals("#000000", formatColorHex(0xFF000000L))
+    }
+
+    @Test
+    fun fullscreenWordColorPresets_areOpaqueAndUnique() {
+        assertTrue(FULLSCREEN_WORD_COLOR_PRESETS.size >= 5)
+        val uniqueColors = FULLSCREEN_WORD_COLOR_PRESETS.map { it.argb }.toSet()
+        assertEquals(FULLSCREEN_WORD_COLOR_PRESETS.size, uniqueColors.size)
+        FULLSCREEN_WORD_COLOR_PRESETS.forEach { preset ->
+            assertEquals(0xFF000000L, preset.argb and 0xFF000000L)
+        }
     }
 }

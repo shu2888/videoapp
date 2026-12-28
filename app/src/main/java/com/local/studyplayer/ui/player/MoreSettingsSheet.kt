@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -32,17 +34,29 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.local.studyplayer.data.model.EmbeddedSubtitleTrack
@@ -68,6 +82,7 @@ fun MoreSettingsSheet(
     onOpenTranscript: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleWordFollow: (Boolean) -> Unit,
+    onChangeFullscreenWordHighlightColor: (Long, String?) -> Unit,
     onTogglePlayerDarkTheme: (Boolean) -> Unit,
     onPrevVideo: () -> Unit,
     onNextVideo: () -> Unit,
@@ -184,13 +199,13 @@ fun MoreSettingsSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "逐词绿框跟随",
+                            text = "逐词跟随高亮",
                             color = AppColors.TextPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = "读到哪个单词自动套绿框（支持 VTT/ASS 词级时间及 SRT 智能估算）",
+                            text = "竖屏逐词绿框，全屏逐词彩色加粗（支持 VTT/ASS 及 SRT 估算）",
                             color = AppColors.TextTertiary,
                             fontSize = 11.sp
                         )
@@ -236,6 +251,12 @@ fun MoreSettingsSheet(
                     )
                 }
             }
+
+            // Fullscreen Word-by-Word Highlight Color Picker (presets + custom #RRGGBB hex)
+            FullscreenWordColorSection(
+                selectedColorArgb = uiState.fullscreenWordHighlightColor,
+                onSelectColor = onChangeFullscreenWordHighlightColor
+            )
 
             // 1. Screen Brightness (+/- stepper + follow system reset)
             val isFollowSystem = uiState.screenBrightness < 0f
@@ -675,5 +696,201 @@ private fun QuickSheetAction(
             fontSize = 11.sp,
             maxLines = 1
         )
+    }
+}
+
+@Composable
+private fun FullscreenWordColorSection(
+    selectedColorArgb: Long,
+    onSelectColor: (Long, String?) -> Unit
+) {
+    val activePresetName = FULLSCREEN_WORD_COLOR_PRESETS.firstOrNull { it.argb == selectedColorArgb }?.name
+    val currentHex = formatColorHex(selectedColorArgb)
+    var hexInput by remember(selectedColorArgb) { mutableStateOf(currentHex) }
+    var hexError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(selectedColorArgb) {
+        hexInput = formatColorHex(selectedColorArgb)
+        hexError = null
+    }
+
+    val previewColor = Color(selectedColorArgb)
+    val parsedDraftArgb = parseHexColorOrNull(hexInput)
+
+    SectionBlock(
+        title = "全屏逐词高亮颜色 (${activePresetName ?: "自定义"} $currentHex)"
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(AppColors.Background)
+                .border(1.dp, AppColors.Divider, RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Live fullscreen preview pill
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xE0111318))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val sampleText = remember(selectedColorArgb) {
+                    buildAnnotatedString {
+                        append("Yes, I am ")
+                        withStyle(
+                            SpanStyle(
+                                color = previewColor,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        ) {
+                            append("meeting")
+                        }
+                        append(" my sister.")
+                    }
+                }
+                Text(
+                    text = sampleText,
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Normal
+                )
+            }
+
+            // Preset circular color swatches
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FULLSCREEN_WORD_COLOR_PRESETS.forEach { preset ->
+                    val isSelected = preset.argb == selectedColorArgb
+                    val swatchColor = Color(preset.argb)
+                    val checkTint = if (swatchColor.luminance() > 0.55f) Color(0xFF111318) else Color.White
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSelectColor(preset.argb, preset.name) }
+                            .padding(horizontal = 3.dp, vertical = 2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor)
+                                .border(
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.25f),
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = preset.name,
+                                    tint = checkTint,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = preset.name,
+                            color = if (isSelected) AppColors.TextPrimary else AppColors.TextTertiary,
+                            fontSize = 10.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Custom #RRGGBB hex color input row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(if (parsedDraftArgb != null) Color(parsedDraftArgb) else previewColor)
+                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                )
+
+                OutlinedTextField(
+                    value = hexInput,
+                    onValueChange = { next ->
+                        if (next.length <= 9) {
+                            hexInput = next.uppercase()
+                            hexError = null
+                        }
+                    },
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            text = "#2FE06F",
+                            color = AppColors.TextTertiary,
+                            fontSize = 12.sp
+                        )
+                    },
+                    textStyle = TextStyle(
+                        color = AppColors.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AppColors.Accent,
+                        unfocusedBorderColor = AppColors.Divider,
+                        focusedContainerColor = AppColors.SurfaceElevated,
+                        unfocusedContainerColor = AppColors.SurfaceElevated,
+                        cursorColor = AppColors.Accent
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (parsedDraftArgb != null) AppColors.Accent else AppColors.SurfaceElevated)
+                        .clickable {
+                            val parsed = parseHexColorOrNull(hexInput)
+                            if (parsed != null) {
+                                hexError = null
+                                onSelectColor(parsed, null)
+                            } else {
+                                hexError = "请输入 6 位十六进制色值，例如 #FF5722"
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "应用",
+                        color = if (parsedDraftArgb != null) Color.Black else AppColors.TextTertiary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            if (hexError != null) {
+                Text(
+                    text = hexError!!,
+                    color = Color(0xFFFF6B6B),
+                    fontSize = 11.sp
+                )
+            }
+        }
     }
 }
