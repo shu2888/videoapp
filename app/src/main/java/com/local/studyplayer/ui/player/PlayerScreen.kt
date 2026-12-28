@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.SubtitlesOff
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forward5
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -127,6 +128,7 @@ fun PlayerScreen(
     var showTranscriptSheet by remember { mutableStateOf(false) }
     var showMoreSheet by remember { mutableStateOf(false) }
     var showAiConfigDialog by remember { mutableStateOf(false) }
+    var showTranslateSheet by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
 
     val subtitlePickerLauncher = rememberLauncherForActivityResult(
@@ -298,6 +300,7 @@ fun PlayerScreen(
                 onBack()
             },
             onOpenTranscript = { showTranscriptSheet = true },
+            onOpenTranslate = { showTranslateSheet = true },
             onOpenMore = { showMoreSheet = true },
             onToggleFullscreen = { isFullscreen = true },
             onPickSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
@@ -329,6 +332,25 @@ fun PlayerScreen(
             onToggleBookmark = viewModel::toggleCueBookmark,
             onPickSubtitleFile = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
             onDismiss = { showTranscriptSheet = false }
+        )
+    }
+
+    if (showTranslateSheet) {
+        val currentSubtitleForFill = uiState.activeExternalCue?.primaryText?.takeIf { it.isNotBlank() }
+            ?: uiState.focusCueForStudy?.primaryText?.takeIf { it.isNotBlank() }
+            ?: uiState.liveEmbeddedPrimary
+        TranslateSheet(
+            uiState = uiState,
+            currentSubtitleText = currentSubtitleForFill,
+            onInputChange = viewModel::updateManualTranslateInput,
+            onSelectDirection = viewModel::setManualTranslateDirection,
+            onFillCurrentSubtitle = viewModel::fillManualTranslateWithCurrentSubtitle,
+            onClear = viewModel::clearManualTranslation,
+            onTranslate = viewModel::submitManualTranslation,
+            onSelectRecent = viewModel::selectRecentTranslation,
+            onOpenAiConfig = { showAiConfigDialog = true },
+            onCopyResult = { viewModel.showMessage("已复制译文") },
+            onDismiss = { showTranslateSheet = false }
         )
     }
 
@@ -387,6 +409,7 @@ private fun PortraitStudyPlayerLayout(
     onToggleOverlay: () -> Unit,
     onBack: () -> Unit,
     onOpenTranscript: () -> Unit,
+    onOpenTranslate: () -> Unit,
     onOpenMore: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onPickSubtitle: () -> Unit,
@@ -620,13 +643,13 @@ private fun PortraitStudyPlayerLayout(
                 )
             }
 
-            // 7. Bottom 4-Action Bar (swapped bottom-right to Replay Current Sentence)
+            // 7. Bottom 5-Action Bar (台词本 / 逐句精听 / 跟读复读 / 翻译 / 重播本句)
             HorizontalDivider(color = AppColors.Divider, thickness = 0.8.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(AppColors.PlayerCanvas)
-                    .padding(vertical = 10.dp),
+                    .padding(horizontal = 4.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -634,24 +657,35 @@ private fun PortraitStudyPlayerLayout(
                     icon = Icons.AutoMirrored.Outlined.Article,
                     label = "台词本",
                     active = false,
+                    modifier = Modifier.weight(1f),
                     onClick = onOpenTranscript
                 )
                 BottomStudyButton(
                     icon = Icons.Outlined.Headphones,
                     label = "逐句精听",
                     active = uiState.activePanel == ActiveStudyPanel.SENTENCE_STUDY || uiState.isSingleSentenceLoop,
+                    modifier = Modifier.weight(1f),
                     onClick = { viewModel.toggleStudyPanel(ActiveStudyPanel.SENTENCE_STUDY) }
                 )
                 BottomStudyButton(
                     icon = Icons.Outlined.Mic,
                     label = "跟读复读",
                     active = uiState.activePanel == ActiveStudyPanel.SHADOWING || uiState.isRecording,
+                    modifier = Modifier.weight(1f),
                     onClick = { viewModel.toggleStudyPanel(ActiveStudyPanel.SHADOWING) }
+                )
+                BottomStudyButton(
+                    icon = Icons.Outlined.Translate,
+                    label = "翻译",
+                    active = uiState.isManualTranslating,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenTranslate
                 )
                 BottomStudyButton(
                     icon = Icons.Rounded.Replay,
                     label = "重播本句",
                     active = false,
+                    modifier = Modifier.weight(1f),
                     onClick = { viewModel.restartCurrentSentenceOrVideo() }
                 )
             }
@@ -1736,27 +1770,30 @@ private fun BottomStudyButton(
     icon: ImageVector,
     label: String,
     active: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val tint = if (active) AppColors.Accent else AppColors.TextPrimary
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .padding(horizontal = 4.dp, vertical = 4.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = tint,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(23.dp)
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = label,
             color = if (active) AppColors.Accent else AppColors.TextSecondary,
-            fontSize = 11.sp
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

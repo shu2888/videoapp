@@ -87,6 +87,14 @@ data class PlayerUiState(
     val isGeneratingAiSubtitles: Boolean = false,
     val aiGenerationStatus: String = "",
 
+    // Manual word/sentence translation panel state
+    val manualTranslateInput: String = "",
+    val manualTranslateDirection: AiSubtitleGenerator.TranslationDirection = AiSubtitleGenerator.TranslationDirection.AUTO,
+    val isManualTranslating: Boolean = false,
+    val manualTranslationResult: AiSubtitleGenerator.ManualTranslationResult? = null,
+    val manualTranslateError: String? = null,
+    val recentTranslations: List<AiSubtitleGenerator.ManualTranslationResult> = emptyList(),
+
     // Study modes
     val activePanel: ActiveStudyPanel = ActiveStudyPanel.NONE,
     val isSingleSentenceLoop: Boolean = false,
@@ -174,6 +182,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var recordingTimerJob: Job? = null
     private var messageClearJob: Job? = null
     private var aiSubtitleJob: Job? = null
+    private var manualTranslateJob: Job? = null
 
     // One-shot clip playback boundary (used by Replay Current Sentence & Shadowing "听原音")
     private var singleClipEndMs: Long? = null
@@ -944,6 +953,112 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(activePanel = next) }
     }
 
+    // --- Manual Word/Sentence Translation controls ---
+
+    fun updateManualTranslateInput(text: String) {
+        _uiState.update { it.copy(manualTranslateInput = text, manualTranslateError = null) }
+    }
+
+    fun setManualTranslateDirection(direction: AiSubtitleGenerator.TranslationDirection) {
+        _uiState.update { it.copy(manualTranslateDirection = direction, manualTranslateError = null) }
+    }
+
+    fun fillManualTranslateWithCurrentSubtitle() {
+        val state = _uiState.value
+        val candidate = state.activeExternalCue?.primaryText?.takeIf { it.isNotBlank() }
+            ?: state.focusCueForStudy?.primaryText?.takeIf { it.isNotBlank() }
+            ?: state.liveEmbeddedPrimary.takeIf { it.isNotBlank() }
+            ?: ""
+        if (candidate.isNotBlank()) {
+            _uiState.update {
+                it.copy(
+                    manualTranslateInput = candidate.trim(),
+                    manualTranslateError = null
+                )
+            }
+        }
+    }
+
+    fun clearManualTranslation() {
+        manualTranslateJob?.cancel()
+        manualTranslateJob = null
+        _uiState.update {
+            it.copy(
+                manualTranslateInput = "",
+                isManualTranslating = false,
+                manualTranslationResult = null,
+                manualTranslateError = null
+            )
+        }
+    }
+
+    fun selectRecentTranslation(item: AiSubtitleGenerator.ManualTranslationResult) {
+        manualTranslateJob?.cancel()
+        manualTranslateJob = null
+        _uiState.update {
+            it.copy(
+                manualTranslateInput = item.sourceText,
+                manualTranslateDirection = item.direction,
+                isManualTranslating = false,
+                manualTranslationResult = item,
+                manualTranslateError = null
+            )
+        }
+    }
+
+    fun submitManualTranslation() {
+        val state = _uiState.value
+        val input = state.manualTranslateInput.trim()
+        if (input.isBlank()) {
+            _uiState.update { it.copy(manualTranslateError = "请输入要翻译的单词或句子") }
+            return
+        }
+        val config = state.aiApiConfig
+        if (!config.isChatConfigured) {
+            _uiState.update { it.copy(manualTranslateError = "请先配置 AI 接口地址、API Key 和对话模型") }
+            return
+        }
+
+        val direction = state.manualTranslateDirection
+        manualTranslateJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isManualTranslating = true,
+                manualTranslateError = null
+            )
+        }
+
+        manualTranslateJob = viewModelScope.launch {
+            try {
+                val result = AiSubtitleGenerator.translateManualText(
+                    text = input,
+                    direction = direction,
+                    config = config
+                )
+                _uiState.update { current ->
+                    val updatedHistory = (listOf(result) + current.recentTranslations.filterNot {
+                        it.sourceText.equals(result.sourceText, ignoreCase = true) && it.direction == result.direction
+                    }).take(8)
+                    current.copy(
+                        isManualTranslating = false,
+                        manualTranslationResult = result,
+                        manualTranslateError = null,
+                        recentTranslations = updatedHistory
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isManualTranslating = false,
+                        manualTranslateError = e.message ?: "翻译失败，请检查网络或接口配置"
+                    )
+                }
+            }
+        }
+    }
+
     // --- Shadowing (跟读复读) controls ---
 
     fun playOriginalCueForShadowing(playUserRecordingAfter: Boolean = false) {
@@ -1139,6 +1254,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         tickerJob?.cancel()
         recordingTimerJob?.cancel()
         aiSubtitleJob?.cancel()
+        manualTranslateJob?.cancel()
         shadowingRecorder.release()
         releaseLoudnessEnhancer()
         if (BackgroundPlaybackService.activeBridge === backgroundBridge) {

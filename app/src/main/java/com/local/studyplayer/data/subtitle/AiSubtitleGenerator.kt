@@ -221,6 +221,143 @@ object AiSubtitleGenerator {
         }
     }
 
+    enum class TranslationDirection(val label: String) {
+        AUTO("自动互译"),
+        TO_ZH("译为中文"),
+        TO_EN("译为英文")
+    }
+
+    data class ManualTranslationResult(
+        val sourceText: String,
+        val direction: TranslationDirection,
+        val translatedText: String,
+        val details: String = ""
+    )
+
+    suspend fun translateManualText(
+        text: String,
+        direction: TranslationDirection,
+        config: AiApiConfig
+    ): ManualTranslationResult = withContext(Dispatchers.IO) {
+        val cleanInput = text.trim()
+        require(cleanInput.isNotBlank()) { "请输入要翻译的单词或句子" }
+        require(config.isChatConfigured) { "请先配置翻译接口地址、API Key 和对话模型" }
+
+        val targetRule = when (direction) {
+            TranslationDirection.AUTO -> if (isPredominantlyChinese(cleanInput)) {
+                "Translate the Chinese input into natural, idiomatic English."
+            } else {
+                "Translate the input into natural, idiomatic Simplified Chinese."
+            }
+            TranslationDirection.TO_ZH -> "Translate the input into natural, idiomatic Simplified Chinese."
+            TranslationDirection.TO_EN -> "Translate the input into natural, idiomatic English."
+        }
+
+        val isShortWordOrPhrase = cleanInput.length <= 36 &&
+            !cleanInput.contains('\n') &&
+            cleanInput.split(Regex("\\s+")).size <= 4 &&
+            !cleanInput.any { it in ".!?。！？" }
+
+        val detailInstruction = if (isShortWordOrPhrase) {
+            "In `details`, concisely provide: pronunciation/phonetic (if applicable), part(s) of speech & common meanings, and 1 short natural example sentence with Chinese translation."
+        } else {
+            "In `details`, concisely list 1-3 key words, phrases, or grammar points from the input with brief explanations in Chinese."
+        }
+
+        val systemPrompt = buildString {
+            append("You are an expert bilingual dictionary and language-learning translator. ")
+            append(targetRule)
+            append(" ")
+            append(detailInstruction)
+            append(" Respond ONLY with a valid JSON object containing two string fields: ")
+            append("{\"translation\": \"...\", \"details\": \"...\"}. ")
+            append("Do not wrap with markdown fences or add extra commentary.")
+        }
+
+        val endpoint = normalizeEndpoint(config.effectiveChatBaseUrl, "chat/completions")
+        val messages = JSONArray().apply {
+            put(JSONObject().put("role", "system").put("content", systemPrompt))
+            put(JSONObject().put("role", "user").put("content", cleanInput))
+        }
+        val payload = JSONObject().apply {
+            put("model", config.chatModel)
+            put("temperature", 0.2)
+            put("messages", messages)
+        }.toString()
+
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = 60_000
+            doOutput = true
+            setRequestProperty("Authorization", "Bearer ${config.effectiveChatApiKey}")
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("Accept", "application/json")
+        }
+
+        try {
+            conn.outputStream.use { os ->
+                os.write(payload.toByteArray(StandardCharsets.UTF_8))
+            }
+            val status = conn.responseCode
+            val respText = readResponseStream(conn, status)
+            if (status !in 200..299) {
+                throw HttpApiException(status, "翻译接口错误 ($status): ${extractErrorMessage(respText)}")
+            }
+            val root = JSONObject(respText)
+            val content = root.optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content")
+                .orEmpty()
+            val (translated, details) = parseManualTranslationResponse(content)
+            if (translated.isBlank()) {
+                throw IllegalStateException("翻译接口未返回有效译文")
+            }
+            ManualTranslationResult(
+                sourceText = cleanInput,
+                direction = direction,
+                translatedText = translated,
+                details = details
+            )
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    internal fun parseManualTranslationResponse(rawContent: String): Pair<String, String> {
+        // Strip optional <think>...</think> reasoning blocks and markdown code fences
+        val withoutThink = rawContent
+            .replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("```(?:json)?", RegexOption.IGNORE_CASE), "")
+            .replace("```", "")
+            .trim()
+        if (withoutThink.isBlank()) return "" to ""
+
+        val jsonStart = withoutThink.indexOf('{')
+        val jsonEnd = withoutThink.lastIndexOf('}')
+        if (jsonStart >= 0 && jsonEnd > jsonStart) {
+            val candidate = withoutThink.substring(jsonStart, jsonEnd + 1)
+            val obj = runCatching { JSONObject(candidate) }.getOrNull()
+            if (obj != null) {
+                val translation = obj.optString("translation", "").trim()
+                val details = obj.optString("details", "").trim()
+                if (translation.isNotBlank()) {
+                    return translation to details
+                }
+            }
+        }
+
+        // Plain-text fallback if model returned non-JSON text
+        val lines = withoutThink.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return "" to ""
+        return if (lines.size == 1) {
+            lines[0] to ""
+        } else {
+            lines.first() to lines.drop(1).joinToString("\n")
+        }
+    }
+
     private fun postMultipartAudio(
         endpointUrl: String,
         apiKey: String,

@@ -143,4 +143,37 @@ class AiSubtitleGeneratorTest {
         assertEquals(5000L, parsed[1].startMs)
         assertEquals("一点也不介意。", parsed[1].secondaryText)
     }
+
+    @Test
+    fun parseManualTranslationResponse_handlesJsonThinkTagsAndPlainFallback() {
+        val fencedWithThink = """
+            <think>analyzing word</think>
+            ```json
+            {"translation": "顽强的；坚持不懈的", "details": "adj. /təˈneɪʃəs/\n例句：She is tenacious in her pursuit of truth."}
+            ```
+        """.trimIndent()
+        val (t1, d1) = AiSubtitleGenerator.parseManualTranslationResponse(fencedWithThink)
+        assertEquals("顽强的；坚持不懈的", t1)
+        assertTrue(d1.contains("təˈneɪʃəs"))
+
+        val plain = "这很有道理。\nmake sense：有道理，讲得通"
+        val (t2, d2) = AiSubtitleGenerator.parseManualTranslationResponse(plain)
+        assertEquals("这很有道理。", t2)
+        assertEquals("make sense：有道理，讲得通", d2)
+    }
+
+    @Test
+    fun aiApiConfig_isChatConfiguredWorksWithoutAsr() {
+        val chatOnly = AiApiConfig(
+            asrBaseUrl = "",
+            asrApiKey = "",
+            asrModel = "",
+            useSameEndpointForTranslation = false,
+            chatBaseUrl = "https://maas-api.antdigital.com/v1",
+            chatApiKey = "sk-test",
+            chatModel = "deepseek-flash"
+        )
+        assertTrue(chatOnly.isChatConfigured)
+        assertFalse(chatOnly.isConfigured)
+    }
 }

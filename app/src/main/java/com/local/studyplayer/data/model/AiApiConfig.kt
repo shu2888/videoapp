@@ -20,11 +20,14 @@ data class AiApiConfig(
     val effectiveChatApiKey: String
         get() = if (useSameEndpointForTranslation) asrApiKey else chatApiKey
 
+    val isChatConfigured: Boolean
+        get() = effectiveChatBaseUrl.isNotBlank() &&
+            effectiveChatApiKey.isNotBlank() &&
+            chatModel.isNotBlank()
+
     val isConfigured: Boolean
         get() = asrBaseUrl.isNotBlank() &&
             asrApiKey.isNotBlank() &&
             asrModel.isNotBlank() &&
-            effectiveChatBaseUrl.isNotBlank() &&
-            effectiveChatApiKey.isNotBlank() &&
-            chatModel.isNotBlank()
+            isChatConfigured
 }
