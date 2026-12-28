@@ -205,6 +205,22 @@ class PreferencesStore(context: Context) {
         prefs.edit().putString(KEY_AI_API_CONFIG, obj.toString()).apply()
     }
 
+    fun getWordFollowEnabled(): Boolean {
+        return prefs.getBoolean(KEY_WORD_FOLLOW, true)
+    }
+
+    fun saveWordFollowEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WORD_FOLLOW, enabled).apply()
+    }
+
+    fun getPlayerDarkTheme(): Boolean {
+        return prefs.getBoolean(KEY_PLAYER_DARK_THEME, false)
+    }
+
+    fun savePlayerDarkTheme(dark: Boolean) {
+        prefs.edit().putBoolean(KEY_PLAYER_DARK_THEME, dark).apply()
+    }
+
     companion object {
         const val DEFAULT_PRIMARY_SUB_SIZE_SP = 23f
         const val DEFAULT_SECONDARY_SUB_SIZE_SP = 17f
@@ -227,5 +243,7 @@ class PreferencesStore(context: Context) {
         private const val KEY_BACKGROUND_PLAYBACK = "background_playback_enabled"
         private const val KEY_SCREEN_BRIGHTNESS = "screen_brightness"
         private const val KEY_AI_API_CONFIG = "ai_api_config"
+        private const val KEY_WORD_FOLLOW = "word_follow_enabled"
+        private const val KEY_PLAYER_DARK_THEME = "player_dark_theme"
     }
 }

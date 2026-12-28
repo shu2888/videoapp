@@ -35,7 +35,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
@@ -43,7 +42,9 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.Translate
@@ -102,22 +103,67 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-internal object PlayerLightColors {
-    val CanvasBg = Color(0xFFFFFFFF)
-    val ActiveCueBg = Color(0xFFEBFFF2)
-    val PrimaryGreen = Color(0xFF14C656)
-    val WordBorderGreen = Color(0xFF22C55E)
-    val PrimaryText = Color(0xFF1C2026)
-    val SecondaryText = Color(0xFF606873)
-    val InactiveText = Color(0xFF23272E)
-    val InactiveSecondaryText = Color(0xFF8C94A0)
-    val IconInactive = Color(0xFFB5BCC6)
-    val IconDark = Color(0xFF4B525C)
-    val TrackInactive = Color(0xFFE6EBEF)
-    val TimeText = Color(0xFF7B838E)
-    val ControlDark = Color(0xFF1A1D21)
-    val SurfaceSoft = Color(0xFFF5F7F9)
-    val DividerLight = Color(0xFFECEFF3)
+internal data class TranscriptPalette(
+    val canvasBg: Color,
+    val activeCueBg: Color,
+    val primaryGreen: Color,
+    val wordBorderGreen: Color,
+    val wordHighlightFill: Color,
+    val primaryText: Color,
+    val secondaryText: Color,
+    val inactiveText: Color,
+    val inactiveSecondaryText: Color,
+    val iconInactive: Color,
+    val iconDark: Color,
+    val trackInactive: Color,
+    val timeText: Color,
+    val controlMain: Color,
+    val surfaceSoft: Color,
+    val chipBg: Color,
+    val divider: Color
+) {
+    companion object {
+        val Light = TranscriptPalette(
+            canvasBg = Color(0xFFFFFFFF),
+            activeCueBg = Color(0xFFEBFFF2),
+            primaryGreen = Color(0xFF14C656),
+            wordBorderGreen = Color(0xFF22C55E),
+            wordHighlightFill = Color(0x1822C55E),
+            primaryText = Color(0xFF1C2026),
+            secondaryText = Color(0xFF606873),
+            inactiveText = Color(0xFF23272E),
+            inactiveSecondaryText = Color(0xFF8C94A0),
+            iconInactive = Color(0xFFB5BCC6),
+            iconDark = Color(0xFF4B525C),
+            trackInactive = Color(0xFFE6EBEF),
+            timeText = Color(0xFF7B838E),
+            controlMain = Color(0xFF1A1D21),
+            surfaceSoft = Color(0xFFF5F7F9),
+            chipBg = Color(0xFFFFFFFF),
+            divider = Color(0xFFECEFF3)
+        )
+
+        // Matches the dark-slate + deep forest-green card + crisp green word-box reference screenshot
+        val Dark = TranscriptPalette(
+            canvasBg = Color(0xFF2B2E36),
+            activeCueBg = Color(0xFF27523A),
+            primaryGreen = Color(0xFF24D164),
+            wordBorderGreen = Color(0xFF2FE06F),
+            wordHighlightFill = Color(0x302FE06F),
+            primaryText = Color(0xFFFFFFFF),
+            secondaryText = Color(0xFFB4C5BB),
+            inactiveText = Color(0xFFD5D9E0),
+            inactiveSecondaryText = Color(0xFF8B929E),
+            iconInactive = Color(0xFF7D8593),
+            iconDark = Color(0xFFC9CFD9),
+            trackInactive = Color(0xFF424753),
+            timeText = Color(0xFF9AA2B0),
+            controlMain = Color(0xFFF2F4F7),
+            surfaceSoft = Color(0xFF23262D),
+            chipBg = Color(0xFF323640),
+            divider = Color(0xFF3A3F4B)
+        )
+    }
 }
 
 @OptIn(UnstableApi::class)
@@ -138,10 +184,12 @@ internal fun TranscriptStudyPortraitLayout(
     onGenerateAiSubtitles: () -> Unit,
     onToggleShadowingRecord: () -> Unit
 ) {
+    val palette = if (uiState.playerDarkTheme) TranscriptPalette.Dark else TranscriptPalette.Light
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(PlayerLightColors.CanvasBg)
+            .background(palette.canvasBg)
     ) {
         Column(
             modifier = Modifier
@@ -227,6 +275,12 @@ internal fun TranscriptStudyPortraitLayout(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             VideoMiniIconBadge(
+                                icon = if (uiState.playerDarkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                contentDescription = if (uiState.playerDarkTheme) "切换浅色主题" else "切换深色主题",
+                                tint = Color.White,
+                                onClick = { viewModel.setPlayerDarkTheme(!uiState.playerDarkTheme) }
+                            )
+                            VideoMiniIconBadge(
                                 icon = if (uiState.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                 contentDescription = "收藏",
                                 tint = if (uiState.isFavorite) AppColors.FavoriteRed else Color.White,
@@ -259,15 +313,16 @@ internal fun TranscriptStudyPortraitLayout(
                 }
             }
 
-            // 3. White Synced Scrolling Transcript Stream
+            // 3. Synced Scrolling Transcript Stream with Live Word-by-Word Green Box
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .background(PlayerLightColors.CanvasBg)
+                    .background(palette.canvasBg)
             ) {
                 SyncedTranscriptStage(
                     uiState = uiState,
+                    palette = palette,
                     displayPrimary = displayPrimary,
                     displaySecondary = displaySecondary,
                     onCueClick = { cue, isActive ->
@@ -289,12 +344,13 @@ internal fun TranscriptStudyPortraitLayout(
                 )
             }
 
-            // 4. Optional Light Inline Study Panels (Shadowing / Sentence Study)
+            // 4. Optional Inline Study Panels (Sentence Study / Shadowing)
             AnimatedVisibility(visible = uiState.activePanel == ActiveStudyPanel.SENTENCE_STUDY) {
                 val activeCueIdx = uiState.focusCueForStudy?.index ?: -1
                 val isBookmarked = activeCueIdx in uiState.bookmarkedCueIndices
-                LightSentenceStudyStrip(
+                ThemedSentenceStudyStrip(
                     uiState = uiState,
+                    palette = palette,
                     isBookmarked = isBookmarked,
                     onPrevSentence = viewModel::previousSentence,
                     onReplaySentence = viewModel::restartCurrentSentenceOrVideo,
@@ -305,13 +361,15 @@ internal fun TranscriptStudyPortraitLayout(
                     onOpenTranscript = onOpenTranscript,
                     onToggleAutoPause = viewModel::toggleAutoPauseAfterSentence,
                     onToggleAutoScroll = viewModel::toggleAutoScrollTranscript,
+                    onToggleWordFollow = { viewModel.setWordFollowEnabled(!uiState.wordFollowEnabled) },
                     onClose = { viewModel.toggleStudyPanel(ActiveStudyPanel.NONE) }
                 )
             }
 
             AnimatedVisibility(visible = uiState.activePanel == ActiveStudyPanel.SHADOWING) {
-                LightShadowingStrip(
+                ThemedShadowingStrip(
                     uiState = uiState,
+                    palette = palette,
                     onPlayOriginal = { viewModel.playOriginalCueForShadowing(playUserRecordingAfter = false) },
                     onToggleRecord = onToggleShadowingRecord,
                     onPlayMine = viewModel::playShadowingRecording,
@@ -321,8 +379,9 @@ internal fun TranscriptStudyPortraitLayout(
             }
 
             // 5. Screenshot-Exact 3-Row Bottom Control Dock
-            LightBottomStudyDock(
+            ThemedBottomStudyDock(
                 uiState = uiState,
+                palette = palette,
                 onCycleSleepTimer = viewModel::cycleSleepTimer,
                 onAbLoopTap = viewModel::handleAbLoopTap,
                 onToggleSentenceStudy = { viewModel.toggleStudyPanel(ActiveStudyPanel.SENTENCE_STUDY) },
@@ -396,6 +455,7 @@ private fun VideoMiniIconBadge(
 @Composable
 private fun SyncedTranscriptStage(
     uiState: PlayerUiState,
+    palette: TranscriptPalette,
     displayPrimary: String,
     displaySecondary: String,
     onCueClick: (SubtitleCue, Boolean) -> Unit,
@@ -422,20 +482,20 @@ private fun SyncedTranscriptStage(
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 8.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(PlayerLightColors.ActiveCueBg)
-                    .border(1.dp, PlayerLightColors.PrimaryGreen.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    .background(palette.activeCueBg)
+                    .border(1.dp, palette.primaryGreen.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CircularProgressIndicator(
-                    color = PlayerLightColors.PrimaryGreen,
+                    color = palette.primaryGreen,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = uiState.aiGenerationStatus.ifBlank { "AI 正在生成双语字幕..." },
-                    color = PlayerLightColors.PrimaryText,
+                    color = palette.primaryText,
                     fontSize = 13.sp,
                     modifier = Modifier.weight(1f),
                     maxLines = 2,
@@ -444,12 +504,12 @@ private fun SyncedTranscriptStage(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "取消",
-                    color = PlayerLightColors.SecondaryText,
+                    color = palette.secondaryText,
                     fontSize = 12.sp,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White)
-                        .border(1.dp, PlayerLightColors.DividerLight, RoundedCornerShape(8.dp))
+                        .background(palette.chipBg)
+                        .border(1.dp, palette.divider, RoundedCornerShape(8.dp))
                         .clickable(onClick = onCancelAiGeneration)
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 )
@@ -467,7 +527,7 @@ private fun SyncedTranscriptStage(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = "字幕已隐藏（盲听模式）",
-                            color = PlayerLightColors.SecondaryText,
+                            color = palette.secondaryText,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -479,7 +539,7 @@ private fun SyncedTranscriptStage(
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(PlayerLightColors.PrimaryGreen)
+                                .background(palette.primaryGreen)
                                 .clickable(onClick = onRestoreSubtitles)
                                 .padding(horizontal = 18.dp, vertical = 9.dp)
                         )
@@ -499,17 +559,27 @@ private fun SyncedTranscriptStage(
                         key = { it.index }
                     ) { cue ->
                         val isActive = cue.index == activeIdx
+                        val manualToken = if (uiState.selectedWordCueIndex == cue.index) {
+                            uiState.selectedWordTokenIndex
+                        } else {
+                            -1
+                        }
+                        val spokenToken = if (isActive && uiState.activeCueIndex == cue.index && uiState.wordFollowEnabled) {
+                            uiState.activeWordIndex
+                        } else {
+                            -1
+                        }
+                        // Manual lookup takes priority while viewing translation; otherwise live spoken word box tracks audio
+                        val highlightedTokenIndex = if (manualToken >= 0) manualToken else spokenToken
+
                         TranscriptCueCard(
                             cue = cue,
                             isActive = isActive,
+                            palette = palette,
                             mode = uiState.subtitleDisplayMode,
                             primarySizeSp = uiState.primarySubtitleSizeSp,
                             secondarySizeSp = uiState.secondarySubtitleSizeSp,
-                            selectedTokenIndex = if (uiState.selectedWordCueIndex == cue.index) {
-                                uiState.selectedWordTokenIndex
-                            } else {
-                                -1
-                            },
+                            highlightedTokenIndex = highlightedTokenIndex,
                             onCardClick = { onCueClick(cue, isActive) },
                             onWordClick = { tokenIdx, token ->
                                 onWordClick(cue.index, tokenIdx, token)
@@ -520,7 +590,6 @@ private fun SyncedTranscriptStage(
             }
 
             displayPrimary.isNotBlank() || displaySecondary.isNotBlank() -> {
-                // Live embedded subtitle rendered inside the exact same mint-green card
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -536,10 +605,11 @@ private fun SyncedTranscriptStage(
                     TranscriptCueCard(
                         cue = liveCue,
                         isActive = true,
+                        palette = palette,
                         mode = uiState.subtitleDisplayMode,
                         primarySizeSp = uiState.primarySubtitleSizeSp,
                         secondarySizeSp = uiState.secondarySubtitleSizeSp,
-                        selectedTokenIndex = if (uiState.selectedWordCueIndex == 0) {
+                        highlightedTokenIndex = if (uiState.selectedWordCueIndex == 0) {
                             uiState.selectedWordTokenIndex
                         } else {
                             -1
@@ -562,7 +632,7 @@ private fun SyncedTranscriptStage(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = "当前视频未检测到同目录外挂字幕",
-                            color = PlayerLightColors.SecondaryText,
+                            color = palette.secondaryText,
                             fontSize = 14.sp
                         )
                         Spacer(modifier = Modifier.height(14.dp))
@@ -570,7 +640,7 @@ private fun SyncedTranscriptStage(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(22.dp))
-                                    .background(PlayerLightColors.PrimaryGreen)
+                                    .background(palette.primaryGreen)
                                     .clickable(onClick = onGenerateAiSubtitles)
                                     .padding(horizontal = 18.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -594,8 +664,8 @@ private fun SyncedTranscriptStage(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(22.dp))
-                                .background(PlayerLightColors.SurfaceSoft)
-                                .border(1.dp, PlayerLightColors.DividerLight, RoundedCornerShape(22.dp))
+                                .background(palette.surfaceSoft)
+                                .border(1.dp, palette.divider, RoundedCornerShape(22.dp))
                                 .clickable(onClick = onPickSubtitle)
                                 .padding(horizontal = 18.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -603,13 +673,13 @@ private fun SyncedTranscriptStage(
                             Icon(
                                 imageVector = Icons.Outlined.Subtitles,
                                 contentDescription = null,
-                                tint = PlayerLightColors.PrimaryText,
+                                tint = palette.primaryText,
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "手动加载字幕 (.srt / .vtt / .ass)",
-                                color = PlayerLightColors.PrimaryText,
+                                color = palette.primaryText,
                                 fontSize = 13.sp
                             )
                         }
@@ -624,7 +694,7 @@ private fun SyncedTranscriptStage(
                 ) {
                     Text(
                         text = "等待台词出现…",
-                        color = PlayerLightColors.InactiveSecondaryText,
+                        color = palette.inactiveSecondaryText,
                         fontSize = 14.sp
                     )
                 }
@@ -638,10 +708,11 @@ private fun SyncedTranscriptStage(
 private fun TranscriptCueCard(
     cue: SubtitleCue,
     isActive: Boolean,
+    palette: TranscriptPalette,
     mode: SubtitleDisplayMode,
     primarySizeSp: Float,
     secondarySizeSp: Float,
-    selectedTokenIndex: Int,
+    highlightedTokenIndex: Int,
     onCardClick: () -> Unit,
     onWordClick: (tokenIndex: Int, rawToken: String) -> Unit
 ) {
@@ -658,9 +729,9 @@ private fun TranscriptCueCard(
         SubtitleDisplayMode.HIDDEN -> false
     }
 
-    val cardBg = if (isActive) PlayerLightColors.ActiveCueBg else Color.Transparent
-    val primaryColor = if (isActive) PlayerLightColors.PrimaryText else PlayerLightColors.InactiveText
-    val secondaryColor = if (isActive) PlayerLightColors.SecondaryText else PlayerLightColors.InactiveSecondaryText
+    val cardBg = if (isActive) palette.activeCueBg else Color.Transparent
+    val primaryColor = if (isActive) palette.primaryText else palette.inactiveText
+    val secondaryColor = if (isActive) palette.secondaryText else palette.inactiveSecondaryText
 
     Column(
         modifier = Modifier
@@ -669,64 +740,61 @@ private fun TranscriptCueCard(
             .clip(RoundedCornerShape(14.dp))
             .background(cardBg)
             .clickable(onClick = onCardClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (showPrimary) {
             val tokens = remember(cue.primaryText) { tokenizeSubtitleWords(cue.primaryText) }
             if (tokens.size > 1) {
+                // Every token keeps identical fixed padding + 1.6dp border width so the live green box
+                // moves smoothly from word to word with ZERO layout shift or reflow jitter.
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(0.5.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     tokens.forEachIndexed { tokenIdx, token ->
-                        val isSelected = tokenIdx == selectedTokenIndex
-                        val tokenMod = if (isSelected) {
-                            Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .border(
-                                    width = 1.6.dp,
-                                    color = PlayerLightColors.WordBorderGreen,
-                                    shape = RoundedCornerShape(6.dp)
-                                )
-                                .background(PlayerLightColors.WordBorderGreen.copy(alpha = 0.08f))
-                                .clickable { onWordClick(tokenIdx, token) }
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        } else {
-                            Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .clickable { onWordClick(tokenIdx, token) }
-                                .padding(horizontal = 0.5.dp, vertical = 1.dp)
-                        }
+                        val isHighlighted = tokenIdx == highlightedTokenIndex
+                        val borderColor = if (isHighlighted) palette.wordBorderGreen else Color.Transparent
+                        val fillColor = if (isHighlighted) palette.wordHighlightFill else Color.Transparent
 
                         Text(
                             text = token,
                             color = primaryColor,
                             fontSize = primarySizeSp.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = (primarySizeSp * 1.28f).sp,
-                            modifier = tokenMod
+                            lineHeight = (primarySizeSp * 1.26f).sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .border(
+                                    width = 1.6.dp,
+                                    color = borderColor,
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .background(fillColor)
+                                .clickable { onWordClick(tokenIdx, token) }
+                                .padding(horizontal = 3.5.dp, vertical = 1.dp)
                         )
                     }
                 }
             } else {
-                val singleSelected = selectedTokenIndex == 0
+                val singleHighlighted = highlightedTokenIndex == 0
                 Text(
                     text = cue.primaryText,
                     color = primaryColor,
                     fontSize = primarySizeSp.sp,
                     fontWeight = FontWeight.Bold,
                     lineHeight = (primarySizeSp * 1.36f).sp,
-                    modifier = if (singleSelected) {
-                        Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .border(1.6.dp, PlayerLightColors.WordBorderGreen, RoundedCornerShape(6.dp))
-                            .clickable { onWordClick(0, cue.primaryText) }
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    } else {
-                        Modifier.clickable { onWordClick(0, cue.primaryText) }
-                    }
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .border(
+                            width = 1.6.dp,
+                            color = if (singleHighlighted) palette.wordBorderGreen else Color.Transparent,
+                            shape = RoundedCornerShape(6.dp)
+                        )
+                        .background(if (singleHighlighted) palette.wordHighlightFill else Color.Transparent)
+                        .clickable { onWordClick(0, cue.primaryText) }
+                        .padding(horizontal = 3.5.dp, vertical = 1.dp)
                 )
             }
         }
@@ -737,7 +805,8 @@ private fun TranscriptCueCard(
                 color = secondaryColor,
                 fontSize = secondarySizeSp.sp,
                 fontWeight = FontWeight.Normal,
-                lineHeight = (secondarySizeSp * 1.48f).sp
+                lineHeight = (secondarySizeSp * 1.48f).sp,
+                modifier = Modifier.padding(horizontal = 3.5.dp)
             )
         }
     }
@@ -745,8 +814,9 @@ private fun TranscriptCueCard(
 
 @kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LightBottomStudyDock(
+private fun ThemedBottomStudyDock(
     uiState: PlayerUiState,
+    palette: TranscriptPalette,
     onCycleSleepTimer: () -> Unit,
     onAbLoopTap: () -> Unit,
     onToggleSentenceStudy: () -> Unit,
@@ -771,10 +841,10 @@ private fun LightBottomStudyDock(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(PlayerLightColors.CanvasBg)
+            .background(palette.canvasBg)
             .padding(top = 6.dp, bottom = 10.dp)
     ) {
-        // Row 1: 7-Icon Quick Study Toolbar (exact match to screenshot)
+        // Row 1: 7-Icon Quick Study Toolbar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -782,36 +852,34 @@ private fun LightBottomStudyDock(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 1. Sleep Timer (Alarm Clock)
             ToolbarIconSlot(onClick = onCycleSleepTimer) {
-                SleepTimerToolbarIcon(remainingSec = uiState.sleepTimerRemainingSec)
+                SleepTimerToolbarIcon(remainingSec = uiState.sleepTimerRemainingSec, palette = palette)
             }
 
-            // 2. A-B Loop
             ToolbarIconSlot(onClick = onAbLoopTap) {
                 AbLoopToolbarIcon(
                     hasA = uiState.abLoopStartMs != null,
-                    hasB = uiState.abLoopEndMs != null
+                    hasB = uiState.abLoopEndMs != null,
+                    palette = palette
                 )
             }
 
-            // 3. Sentence Study / Transcript Auto-Follow (Green loop-card icon)
             ToolbarIconSlot(onClick = onToggleSentenceStudy) {
                 TranscriptFollowToolbarIcon(
                     active = uiState.autoScrollTranscript ||
                         uiState.activePanel == ActiveStudyPanel.SENTENCE_STUDY ||
-                        uiState.autoPauseAfterSentence
+                        uiState.autoPauseAfterSentence,
+                    palette = palette
                 )
             }
 
-            // 4. Mask / Hide Subtitles (Diagonal hatched box)
             ToolbarIconSlot(onClick = onToggleSubtitlesVisible) {
                 SubtitleMaskToolbarIcon(
-                    masked = uiState.subtitleDisplayMode == SubtitleDisplayMode.HIDDEN
+                    masked = uiState.subtitleDisplayMode == SubtitleDisplayMode.HIDDEN,
+                    palette = palette
                 )
             }
 
-            // 5. Playback Speed (1.0x)
             ToolbarIconSlot(onClick = onCycleSpeed) {
                 val speedNumber = if (uiState.playbackSpeed % 1f == 0f) {
                     String.format(Locale.US, "%.1f", uiState.playbackSpeed)
@@ -827,21 +895,19 @@ private fun LightBottomStudyDock(
                             append("x")
                         }
                     },
-                    color = PlayerLightColors.PrimaryGreen
+                    color = palette.primaryGreen
                 )
             }
 
-            // 6. Bilingual / Subtitle Mode (中/A)
             ToolbarIconSlot(onClick = onCycleSubtitleMode) {
-                BilingualToolbarIcon(mode = uiState.subtitleDisplayMode)
+                BilingualToolbarIcon(mode = uiState.subtitleDisplayMode, palette = palette)
             }
 
-            // 7. More Settings (⋮)
             ToolbarIconSlot(onClick = onOpenMore) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
                     contentDescription = "更多设置",
-                    tint = PlayerLightColors.IconDark,
+                    tint = palette.iconDark,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -856,6 +922,7 @@ private fun LightBottomStudyDock(
             },
             abStartFraction = uiState.abLoopStartMs?.let { (it.toFloat() / duration.toFloat()).coerceIn(0f, 1f) },
             abEndFraction = uiState.abLoopEndMs?.let { (it.toFloat() / duration.toFloat()).coerceIn(0f, 1f) },
+            palette = palette,
             onValueChange = { fraction ->
                 isDraggingSlider = true
                 sliderPos = fraction
@@ -877,19 +944,19 @@ private fun LightBottomStudyDock(
         ) {
             Text(
                 text = FormatUtils.formatDuration(shownMs),
-                color = PlayerLightColors.TimeText,
+                color = palette.timeText,
                 fontSize = 12.sp
             )
             Text(
                 text = FormatUtils.formatDuration(uiState.durationMs),
-                color = PlayerLightColors.TimeText,
+                color = palette.timeText,
                 fontSize = 12.sp
             )
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Row 3: 5-Button Transport Row (单句 | 上一句 | 播放/暂停 | 下一句 | 绿色跟读麦克风)
+        // Row 3: 5-Button Transport Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -897,7 +964,6 @@ private fun LightBottomStudyDock(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 1. [单句] single-sentence loop badge
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -905,10 +971,9 @@ private fun LightBottomStudyDock(
                     .clickable(onClick = onToggleSingleLoop),
                 contentAlignment = Alignment.Center
             ) {
-                SingleSentenceLoopIcon(active = uiState.isSingleSentenceLoop)
+                SingleSentenceLoopIcon(active = uiState.isSingleSentenceLoop, palette = palette)
             }
 
-            // 2. Previous sentence (long-press: -5s)
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -919,10 +984,9 @@ private fun LightBottomStudyDock(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                CircularSentenceStepIcon(isNext = false)
+                CircularSentenceStepIcon(isNext = false, color = palette.controlMain)
             }
 
-            // 3. Bold Dark Play / Pause
             Box(
                 modifier = Modifier
                     .size(50.dp)
@@ -931,18 +995,17 @@ private fun LightBottomStudyDock(
                 contentAlignment = Alignment.Center
             ) {
                 if (uiState.isPlaying) {
-                    BoldPauseBarsIcon(color = PlayerLightColors.ControlDark)
+                    BoldPauseBarsIcon(color = palette.controlMain)
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = "播放",
-                        tint = PlayerLightColors.ControlDark,
+                        tint = palette.controlMain,
                         modifier = Modifier.size(38.dp)
                     )
                 }
             }
 
-            // 4. Next sentence (long-press: +5s)
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -953,14 +1016,13 @@ private fun LightBottomStudyDock(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                CircularSentenceStepIcon(isNext = true)
+                CircularSentenceStepIcon(isNext = true, color = palette.controlMain)
             }
 
-            // 5. Vibrant Green Rounded-Square Microphone Button (Shadowing / Record)
             val micBg = when {
                 uiState.isRecording -> AppColors.RecordingRed
                 uiState.activePanel == ActiveStudyPanel.SHADOWING -> Color(0xFF0EA647)
-                else -> PlayerLightColors.PrimaryGreen
+                else -> palette.primaryGreen
             }
             Box(
                 modifier = Modifier
@@ -998,10 +1060,9 @@ private fun ToolbarIconSlot(
 }
 
 @Composable
-private fun SleepTimerToolbarIcon(remainingSec: Int?) {
-    val active = remainingSec != null
-    val tint = if (active) PlayerLightColors.PrimaryGreen else PlayerLightColors.IconInactive
-    if (active && remainingSec != null) {
+private fun SleepTimerToolbarIcon(remainingSec: Int?, palette: TranscriptPalette) {
+    val tint = if (remainingSec != null) palette.primaryGreen else palette.iconInactive
+    if (remainingSec != null) {
         val mins = ((remainingSec + 59) / 60).coerceAtLeast(1)
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(
@@ -1029,8 +1090,8 @@ private fun SleepTimerToolbarIcon(remainingSec: Int?) {
 }
 
 @Composable
-private fun AbLoopToolbarIcon(hasA: Boolean, hasB: Boolean) {
-    val tint = if (hasA || hasB) PlayerLightColors.PrimaryGreen else PlayerLightColors.IconInactive
+private fun AbLoopToolbarIcon(hasA: Boolean, hasB: Boolean, palette: TranscriptPalette) {
+    val tint = if (hasA || hasB) palette.primaryGreen else palette.iconInactive
     Box(
         modifier = Modifier.size(26.dp),
         contentAlignment = Alignment.Center
@@ -1045,8 +1106,6 @@ private fun AbLoopToolbarIcon(hasA: Boolean, hasB: Boolean) {
                 .padding(start = 2.dp, top = 1.dp)
         )
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
-            // Small curved arrows between A and B
             drawLine(
                 color = tint,
                 start = Offset(size.width * 0.56f, size.height * 0.28f),
@@ -1068,12 +1127,10 @@ private fun AbLoopToolbarIcon(hasA: Boolean, hasB: Boolean) {
                     center = Offset(size.width * 0.84f, size.height * 0.16f)
                 )
             }
-            // Prevent unused warning on stroke
-            if (false) drawRect(tint, style = stroke)
         }
         Text(
             text = "B",
-            color = if (hasB) PlayerLightColors.PrimaryGreen else tint,
+            color = if (hasB) palette.primaryGreen else tint,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier
@@ -1084,14 +1141,13 @@ private fun AbLoopToolbarIcon(hasA: Boolean, hasB: Boolean) {
 }
 
 @Composable
-private fun TranscriptFollowToolbarIcon(active: Boolean) {
-    val tint = if (active) PlayerLightColors.PrimaryGreen else PlayerLightColors.IconInactive
+private fun TranscriptFollowToolbarIcon(active: Boolean, palette: TranscriptPalette) {
+    val tint = if (active) palette.primaryGreen else palette.iconInactive
     Canvas(modifier = Modifier.size(22.dp)) {
         val sw = 1.8.dp.toPx()
         val inset = 2.dp.toPx()
         val w = size.width - inset * 2
         val h = size.height - inset * 2
-        // Outer rounded box with subtle loop notch
         drawRoundRect(
             color = tint,
             topLeft = Offset(inset, inset + 1.dp.toPx()),
@@ -1099,7 +1155,6 @@ private fun TranscriptFollowToolbarIcon(active: Boolean) {
             cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
             style = Stroke(width = sw)
         )
-        // Three horizontal transcript bars inside
         val lineLeft = inset + 4.dp.toPx()
         val lineRight = size.width - inset - 4.dp.toPx()
         val y1 = size.height * 0.36f
@@ -1112,8 +1167,8 @@ private fun TranscriptFollowToolbarIcon(active: Boolean) {
 }
 
 @Composable
-private fun SubtitleMaskToolbarIcon(masked: Boolean) {
-    val tint = if (masked) PlayerLightColors.PrimaryGreen else PlayerLightColors.IconInactive
+private fun SubtitleMaskToolbarIcon(masked: Boolean, palette: TranscriptPalette) {
+    val tint = if (masked) palette.primaryGreen else palette.iconInactive
     Canvas(modifier = Modifier.size(22.dp)) {
         val sw = 1.6.dp.toPx()
         val inset = 2.dp.toPx()
@@ -1126,7 +1181,6 @@ private fun SubtitleMaskToolbarIcon(masked: Boolean) {
             cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
             style = Stroke(width = sw)
         )
-        // Diagonal hatch stripes in lower half (classic mask/hide subtitle icon)
         val topY = size.height * 0.56f
         val bottomY = size.height - inset - 2.5.dp.toPx()
         val step = 3.8.dp.toPx()
@@ -1145,9 +1199,9 @@ private fun SubtitleMaskToolbarIcon(masked: Boolean) {
 }
 
 @Composable
-private fun BilingualToolbarIcon(mode: SubtitleDisplayMode) {
+private fun BilingualToolbarIcon(mode: SubtitleDisplayMode, palette: TranscriptPalette) {
     val active = mode != SubtitleDisplayMode.HIDDEN
-    val tint = if (active) PlayerLightColors.PrimaryGreen else PlayerLightColors.IconInactive
+    val tint = if (active) palette.primaryGreen else palette.iconInactive
     val topLabel = when (mode) {
         SubtitleDisplayMode.BILINGUAL -> "中"
         SubtitleDisplayMode.ENGLISH_ONLY -> "EN"
@@ -1166,13 +1220,10 @@ private fun BilingualToolbarIcon(mode: SubtitleDisplayMode) {
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val sw = 1.4.dp.toPx()
-            // Top-right & bottom-left corner brackets like screenshot's 中/A icon
             val m = 2.dp.toPx()
             val len = 5.dp.toPx()
-            // Top-right corner
             drawLine(tint, Offset(size.width - m - len, m), Offset(size.width - m, m), sw, StrokeCap.Round)
             drawLine(tint, Offset(size.width - m, m), Offset(size.width - m, m + len), sw, StrokeCap.Round)
-            // Bottom-left corner
             drawLine(tint, Offset(m, size.height - m - len), Offset(m, size.height - m), sw, StrokeCap.Round)
             drawLine(tint, Offset(m, size.height - m), Offset(m + len, size.height - m), sw, StrokeCap.Round)
         }
@@ -1200,8 +1251,8 @@ private fun BilingualToolbarIcon(mode: SubtitleDisplayMode) {
 }
 
 @Composable
-private fun SingleSentenceLoopIcon(active: Boolean) {
-    val tint = if (active) PlayerLightColors.PrimaryGreen else PlayerLightColors.IconInactive
+private fun SingleSentenceLoopIcon(active: Boolean, palette: TranscriptPalette) {
+    val tint = if (active) palette.primaryGreen else palette.iconInactive
     Box(
         modifier = Modifier.size(30.dp),
         contentAlignment = Alignment.Center
@@ -1219,7 +1270,6 @@ private fun SingleSentenceLoopIcon(active: Boolean) {
                 cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
                 style = Stroke(width = sw)
             )
-            // Small top-right arrow tip indicating loop
             val ax = right - 4.dp.toPx()
             drawLine(tint, Offset(ax - 2.5.dp.toPx(), top - 2.dp.toPx()), Offset(ax + 0.5.dp.toPx(), top), sw, StrokeCap.Round)
             drawLine(tint, Offset(ax - 2.5.dp.toPx(), top + 2.dp.toPx()), Offset(ax + 0.5.dp.toPx(), top), sw, StrokeCap.Round)
@@ -1235,8 +1285,7 @@ private fun SingleSentenceLoopIcon(active: Boolean) {
 }
 
 @Composable
-private fun CircularSentenceStepIcon(isNext: Boolean) {
-    val tint = PlayerLightColors.ControlDark
+private fun CircularSentenceStepIcon(isNext: Boolean, color: Color) {
     Canvas(modifier = Modifier.size(28.dp)) {
         val strokeWidth = 2.2.dp.toPx()
         val radius = size.minDimension / 2f - strokeWidth
@@ -1244,10 +1293,9 @@ private fun CircularSentenceStepIcon(isNext: Boolean) {
         val topLeft = Offset(center.x - radius, center.y - radius)
         val arcSize = Size(radius * 2f, radius * 2f)
 
-        // Draw ~300-degree circular arc matching the screenshot's prev/next circle-dot icons
         if (isNext) {
             drawArc(
-                color = tint,
+                color = color,
                 startAngle = -75f,
                 sweepAngle = 295f,
                 useCenter = false,
@@ -1255,7 +1303,6 @@ private fun CircularSentenceStepIcon(isNext: Boolean) {
                 size = arcSize,
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
             )
-            // Clockwise arrowhead near top-right (-75 deg -> tip at -55 deg)
             val tipAngle = (-75.0) * PI / 180.0
             val tip = Offset(
                 center.x + (radius * cos(tipAngle)).toFloat(),
@@ -1268,12 +1315,12 @@ private fun CircularSentenceStepIcon(isNext: Boolean) {
             }
             drawPath(
                 path = path,
-                color = tint,
+                color = color,
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
         } else {
             drawArc(
-                color = tint,
+                color = color,
                 startAngle = -105f,
                 sweepAngle = -295f,
                 useCenter = false,
@@ -1281,7 +1328,6 @@ private fun CircularSentenceStepIcon(isNext: Boolean) {
                 size = arcSize,
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
             )
-            // Counter-clockwise arrowhead near top-left (-105 deg)
             val tipAngle = (-105.0) * PI / 180.0
             val tip = Offset(
                 center.x + (radius * cos(tipAngle)).toFloat(),
@@ -1294,14 +1340,13 @@ private fun CircularSentenceStepIcon(isNext: Boolean) {
             }
             drawPath(
                 path = path,
-                color = tint,
+                color = color,
                 style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
         }
 
-        // Solid center dot (matches screenshot)
         drawCircle(
-            color = tint,
+            color = color,
             radius = 2.8.dp.toPx(),
             center = center
         )
@@ -1338,6 +1383,7 @@ private fun GreenStudySlider(
     value: Float,
     abStartFraction: Float?,
     abEndFraction: Float?,
+    palette: TranscriptPalette,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
     modifier: Modifier = Modifier
@@ -1351,7 +1397,7 @@ private fun GreenStudySlider(
                 modifier = Modifier
                     .size(13.dp)
                     .clip(CircleShape)
-                    .background(PlayerLightColors.PrimaryGreen)
+                    .background(palette.primaryGreen)
             )
         },
         track = { sliderState ->
@@ -1363,14 +1409,14 @@ private fun GreenStudySlider(
                     .fillMaxWidth()
                     .height(4.dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(PlayerLightColors.TrackInactive)
+                    .background(palette.trackInactive)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(fraction)
                         .height(4.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(PlayerLightColors.PrimaryGreen)
+                        .background(palette.primaryGreen)
                 )
                 if (abStartFraction != null) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1397,8 +1443,9 @@ private fun GreenStudySlider(
 }
 
 @Composable
-private fun LightSentenceStudyStrip(
+private fun ThemedSentenceStudyStrip(
     uiState: PlayerUiState,
+    palette: TranscriptPalette,
     isBookmarked: Boolean,
     onPrevSentence: () -> Unit,
     onReplaySentence: () -> Unit,
@@ -1407,6 +1454,7 @@ private fun LightSentenceStudyStrip(
     onOpenTranscript: () -> Unit,
     onToggleAutoPause: () -> Unit,
     onToggleAutoScroll: () -> Unit,
+    onToggleWordFollow: () -> Unit,
     onClose: () -> Unit
 ) {
     val currentNum = (uiState.focusCueForStudy?.index ?: -1) + 1
@@ -1415,9 +1463,9 @@ private fun LightSentenceStudyStrip(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(PlayerLightColors.SurfaceSoft)
+            .background(palette.surfaceSoft)
     ) {
-        HorizontalDivider(color = PlayerLightColors.DividerLight, thickness = 0.8.dp)
+        HorizontalDivider(color = palette.divider, thickness = 0.8.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1428,34 +1476,44 @@ private fun LightSentenceStudyStrip(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (totalNum > 0) "精听 · 第 $currentNum/$totalNum 句" else "精听模式",
-                    color = PlayerLightColors.SecondaryText,
+                    text = if (totalNum > 0) "第 $currentNum/$totalNum 句" else "精听模式",
+                    color = palette.secondaryText,
                     fontSize = 12.sp,
                     modifier = Modifier.weight(1f)
                 )
-                LightMiniTogglePill(
+                ThemedMiniTogglePill(
+                    label = "逐词绿框",
+                    active = uiState.wordFollowEnabled,
+                    palette = palette,
+                    onClick = onToggleWordFollow
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                ThemedMiniTogglePill(
                     label = "句末暂停",
                     active = uiState.autoPauseAfterSentence,
+                    palette = palette,
                     onClick = onToggleAutoPause
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                LightMiniTogglePill(
-                    label = "自动跟随",
+                Spacer(modifier = Modifier.width(5.dp))
+                ThemedMiniTogglePill(
+                    label = "跟随",
                     active = uiState.autoScrollTranscript,
+                    palette = palette,
                     onClick = onToggleAutoScroll
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                LightMiniTogglePill(
+                Spacer(modifier = Modifier.width(5.dp))
+                ThemedMiniTogglePill(
                     label = "台词本",
                     active = false,
+                    palette = palette,
                     onClick = onOpenTranscript
                 )
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(2.dp))
                 IconButton(onClick = onClose, modifier = Modifier.size(26.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "收起",
-                        tint = PlayerLightColors.SecondaryText,
+                        tint = palette.secondaryText,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -1467,31 +1525,35 @@ private fun LightSentenceStudyStrip(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                LightStudyActionButton(
+                ThemedStudyActionButton(
                     icon = Icons.Rounded.SkipPrevious,
                     label = "上一句",
                     active = false,
+                    palette = palette,
                     modifier = Modifier.weight(1f),
                     onClick = onPrevSentence
                 )
-                LightStudyActionButton(
+                ThemedStudyActionButton(
                     icon = Icons.Rounded.Replay,
                     label = "重播本句",
                     active = false,
+                    palette = palette,
                     modifier = Modifier.weight(1f),
                     onClick = onReplaySentence
                 )
-                LightStudyActionButton(
+                ThemedStudyActionButton(
                     icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                     label = if (isBookmarked) "已收藏句" else "收藏本句",
                     active = isBookmarked,
+                    palette = palette,
                     modifier = Modifier.weight(1f),
                     onClick = onToggleBookmark
                 )
-                LightStudyActionButton(
+                ThemedStudyActionButton(
                     icon = Icons.Outlined.Translate,
                     label = "百度翻译",
                     active = uiState.isManualTranslating,
+                    palette = palette,
                     modifier = Modifier.weight(1f),
                     onClick = onOpenTranslate
                 )
@@ -1501,8 +1563,9 @@ private fun LightSentenceStudyStrip(
 }
 
 @Composable
-private fun LightShadowingStrip(
+private fun ThemedShadowingStrip(
     uiState: PlayerUiState,
+    palette: TranscriptPalette,
     onPlayOriginal: () -> Unit,
     onToggleRecord: () -> Unit,
     onPlayMine: () -> Unit,
@@ -1512,9 +1575,9 @@ private fun LightShadowingStrip(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(PlayerLightColors.SurfaceSoft)
+            .background(palette.surfaceSoft)
     ) {
-        HorizontalDivider(color = PlayerLightColors.DividerLight, thickness = 0.8.dp)
+        HorizontalDivider(color = palette.divider, thickness = 0.8.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1542,7 +1605,7 @@ private fun LightShadowingStrip(
                 } else {
                     Text(
                         text = "跟读复读 · 本地离线录音对比",
-                        color = PlayerLightColors.SecondaryText,
+                        color = palette.secondaryText,
                         fontSize = 12.sp,
                         modifier = Modifier.weight(1f)
                     )
@@ -1551,7 +1614,7 @@ private fun LightShadowingStrip(
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "收起",
-                        tint = PlayerLightColors.SecondaryText,
+                        tint = palette.secondaryText,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -1563,32 +1626,36 @@ private fun LightShadowingStrip(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                LightStudyActionButton(
+                ThemedStudyActionButton(
                     icon = Icons.AutoMirrored.Rounded.VolumeUp,
                     label = "听原音",
                     active = false,
+                    palette = palette,
                     modifier = Modifier.weight(1f),
                     onClick = onPlayOriginal
                 )
-                LightStudyActionButton(
+                ThemedStudyActionButton(
                     icon = if (uiState.isRecording) Icons.Rounded.Stop else Icons.Outlined.Mic,
                     label = if (uiState.isRecording) "停止录音" else "跟读录音",
                     active = uiState.isRecording,
+                    palette = palette,
                     activeColor = AppColors.RecordingRed,
                     modifier = Modifier.weight(1f),
                     onClick = onToggleRecord
                 )
-                LightStudyActionButton(
+                ThemedStudyActionButton(
                     icon = Icons.Rounded.GraphicEq,
                     label = if (uiState.isPlayingShadowing) "播放中" else "听录音",
                     active = uiState.isPlayingShadowing,
+                    palette = palette,
                     modifier = Modifier.weight(1f),
                     onClick = onPlayMine
                 )
-                LightStudyActionButton(
+                ThemedStudyActionButton(
                     icon = Icons.Rounded.Replay,
                     label = "原音+跟读",
                     active = false,
+                    palette = palette,
                     modifier = Modifier.weight(1f),
                     onClick = onCompareBoth
                 )
@@ -1598,41 +1665,43 @@ private fun LightShadowingStrip(
 }
 
 @Composable
-private fun LightMiniTogglePill(
+private fun ThemedMiniTogglePill(
     label: String,
     active: Boolean,
+    palette: TranscriptPalette,
     onClick: () -> Unit
 ) {
     Text(
         text = label,
-        color = if (active) PlayerLightColors.PrimaryGreen else PlayerLightColors.SecondaryText,
+        color = if (active) palette.primaryGreen else palette.secondaryText,
         fontSize = 11.sp,
         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (active) PlayerLightColors.ActiveCueBg else Color.White)
+            .background(if (active) palette.activeCueBg else palette.chipBg)
             .border(
                 width = 1.dp,
-                color = if (active) PlayerLightColors.PrimaryGreen.copy(alpha = 0.55f) else PlayerLightColors.DividerLight,
+                color = if (active) palette.primaryGreen.copy(alpha = 0.55f) else palette.divider,
                 shape = RoundedCornerShape(8.dp)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(horizontal = 7.dp, vertical = 4.dp)
     )
 }
 
 @Composable
-private fun LightStudyActionButton(
+private fun ThemedStudyActionButton(
     icon: ImageVector,
     label: String,
     active: Boolean,
+    palette: TranscriptPalette,
     modifier: Modifier = Modifier,
-    activeColor: Color = PlayerLightColors.PrimaryGreen,
+    activeColor: Color = palette.primaryGreen,
     onClick: () -> Unit
 ) {
-    val bg = if (active) activeColor.copy(alpha = 0.14f) else Color.White
-    val borderColor = if (active) activeColor.copy(alpha = 0.6f) else PlayerLightColors.DividerLight
-    val contentColor = if (active) activeColor else PlayerLightColors.PrimaryText
+    val bg = if (active) activeColor.copy(alpha = 0.14f) else palette.chipBg
+    val borderColor = if (active) activeColor.copy(alpha = 0.6f) else palette.divider
+    val contentColor = if (active) activeColor else palette.primaryText
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier

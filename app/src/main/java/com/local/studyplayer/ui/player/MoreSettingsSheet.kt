@@ -79,6 +79,8 @@ fun MoreSettingsSheet(
     onOpenTranslate: () -> Unit,
     onOpenTranscript: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleWordFollow: (Boolean) -> Unit,
+    onTogglePlayerDarkTheme: (Boolean) -> Unit,
     onPrevVideo: () -> Unit,
     onNextVideo: () -> Unit,
     onDismiss: () -> Unit
@@ -177,6 +179,74 @@ fun MoreSettingsSheet(
                             onDismiss()
                             onNextVideo()
                         }
+                    )
+                }
+            }
+
+            // Live Word-Follow Green Box & Dark/Light Transcript Theme toggles
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(AppColors.SurfaceElevated)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "逐词绿框跟随",
+                            color = AppColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "读到哪个单词自动套绿框（支持 VTT/ASS/Whisper 词级时间及 SRT 智能估算）",
+                            color = AppColors.TextTertiary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Switch(
+                        checked = uiState.wordFollowEnabled,
+                        onCheckedChange = onToggleWordFollow,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = AppColors.SubtitleTag
+                        )
+                    )
+                }
+
+                HorizontalDivider(color = AppColors.Divider, thickness = 0.8.dp)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "深色精听主题",
+                            color = AppColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "切换深灰底 + 墨绿高亮卡片 / 纯白底 + 浅绿卡片",
+                            color = AppColors.TextTertiary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Switch(
+                        checked = uiState.playerDarkTheme,
+                        onCheckedChange = onTogglePlayerDarkTheme,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = AppColors.SubtitleTag
+                        )
                     )
                 }
             }

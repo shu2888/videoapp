@@ -6,9 +6,11 @@ import com.local.studyplayer.data.media.AudioChunk
 import com.local.studyplayer.data.media.AudioExtractor
 import com.local.studyplayer.data.model.AiApiConfig
 import com.local.studyplayer.data.model.SubtitleCue
+import com.local.studyplayer.data.model.WordTiming
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.FileInputStream
@@ -89,14 +91,19 @@ object AiSubtitleGenerator {
         nonTimestampAsr: Boolean
     ): List<SubtitleCue> {
         val endpoint = normalizeEndpoint(config.asrBaseUrl, "audio/transcriptions")
-        val formatsToTry: List<String?> = if (nonTimestampAsr) {
-            listOf(null, "json")
+        val attempts: List<Pair<String?, Boolean>> = if (nonTimestampAsr) {
+            listOf(null to false, "json" to false)
         } else {
-            listOf("srt", "verbose_json", "json")
+            listOf(
+                "verbose_json" to true,
+                "verbose_json" to false,
+                "srt" to false,
+                "json" to false
+            )
         }
         var lastError: Exception? = null
 
-        for (format in formatsToTry) {
+        for ((format, requestWordTimestamps) in attempts) {
             coroutineContext.ensureActive()
             try {
                 val body = postMultipartAudio(
@@ -105,6 +112,7 @@ object AiSubtitleGenerator {
                     model = config.asrModel,
                     chunk = chunk,
                     responseFormat = format,
+                    requestWordTimestamps = requestWordTimestamps,
                     sourceLanguage = config.sourceLanguage
                 )
                 return parseTranscriptionResponse(
@@ -151,6 +159,7 @@ object AiSubtitleGenerator {
         model: String,
         chunk: AudioChunk,
         responseFormat: String?,
+        requestWordTimestamps: Boolean,
         sourceLanguage: String
     ): String {
         val boundary = "----LocalStudyPlayerBoundary${System.currentTimeMillis()}"
@@ -168,6 +177,10 @@ object AiSubtitleGenerator {
         appendFormField("model", model)
         if (!responseFormat.isNullOrBlank()) {
             appendFormField("response_format", responseFormat)
+        }
+        if (requestWordTimestamps && responseFormat == "verbose_json") {
+            appendFormField("timestamp_granularities[]", "segment")
+            appendFormField("timestamp_granularities[]", "word")
         }
         if (sourceLanguage.isNotBlank() && !sourceLanguage.equals("auto", ignoreCase = true)) {
             appendFormField("language", sourceLanguage)
@@ -226,10 +239,11 @@ object AiSubtitleGenerator {
         val trimmed = responseBody.trim()
         if (trimmed.isEmpty()) return emptyList()
 
-        // Case 1: JSON response (verbose_json with segments OR plain json with text)
+        // Case 1: JSON response (verbose_json with segments + optional words OR plain json with text)
         if (trimmed.startsWith("{")) {
             val obj = runCatching { JSONObject(trimmed) }.getOrNull()
             if (obj != null) {
+                val allWords = parseWhisperWordsArray(obj.optJSONArray("words"), chunkStartOffsetMs)
                 val segments = obj.optJSONArray("segments")
                 if (segments != null && segments.length() > 0) {
                     val cues = mutableListOf<SubtitleCue>()
@@ -239,12 +253,22 @@ object AiSubtitleGenerator {
                         val endSec = seg.optDouble("end", -1.0)
                         val text = seg.optString("text", "").trim()
                         if (startSec >= 0.0 && endSec > startSec && text.isNotBlank()) {
+                            val cueStartMs = chunkStartOffsetMs + (startSec * 1000.0).toLong()
+                            val cueEndMs = chunkStartOffsetMs + (endSec * 1000.0).toLong()
+                            val segWords = parseWhisperWordsArray(seg.optJSONArray("words"), chunkStartOffsetMs)
+                                .ifEmpty {
+                                    allWords.filter { w ->
+                                        val mid = (w.startMs + w.endMs) / 2L
+                                        mid in (cueStartMs - 80L)..(cueEndMs + 80L)
+                                    }
+                                }
                             cues.add(
                                 SubtitleCue(
                                     index = cues.size,
-                                    startMs = chunkStartOffsetMs + (startSec * 1000.0).toLong(),
-                                    endMs = chunkStartOffsetMs + (endSec * 1000.0).toLong(),
-                                    primaryText = text
+                                    startMs = cueStartMs,
+                                    endMs = cueEndMs,
+                                    primaryText = text,
+                                    wordTimings = segWords
                                 )
                             )
                         }
@@ -349,6 +373,26 @@ object AiSubtitleGenerator {
             cursorMs = endMs
             cue
         }
+    }
+
+    private fun parseWhisperWordsArray(
+        wordsArray: JSONArray?,
+        chunkStartOffsetMs: Long
+    ): List<WordTiming> {
+        if (wordsArray == null || wordsArray.length() == 0) return emptyList()
+        val result = ArrayList<WordTiming>(wordsArray.length())
+        for (i in 0 until wordsArray.length()) {
+            val wObj = wordsArray.optJSONObject(i) ?: continue
+            val word = wObj.optString("word", "").trim()
+            val startSec = wObj.optDouble("start", -1.0)
+            val endSec = wObj.optDouble("end", -1.0)
+            if (word.isNotBlank() && startSec >= 0.0 && endSec >= startSec) {
+                val sMs = chunkStartOffsetMs + (startSec * 1000.0).toLong()
+                val eMs = (chunkStartOffsetMs + (endSec * 1000.0).toLong()).coerceAtLeast(sMs + 30L)
+                result.add(WordTiming(word = word, startMs = sMs, endMs = eMs))
+            }
+        }
+        return result
     }
 
     private fun readResponseStream(conn: HttpURLConnection, status: Int): String {

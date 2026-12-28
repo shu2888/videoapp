@@ -118,7 +118,8 @@ object SubtitleParser {
                     startMs = p.startMs,
                     endMs = p.endMs,
                     primaryText = p.rawText.trim(),
-                    secondaryText = matchingSecondaryTexts.joinToString("\n")
+                    secondaryText = matchingSecondaryTexts.joinToString("\n"),
+                    wordTimings = p.wordTimings
                 )
             )
         }
@@ -285,7 +286,9 @@ object SubtitleParser {
             val textLines = lines.drop(timeLineIndex + 1)
             if (textLines.isEmpty()) continue
 
-            val (primary, secondary) = splitBilingualLines(textLines.joinToString("\n"))
+            val rawJoined = textLines.joinToString("\n")
+            val (primary, secondary) = splitBilingualLines(rawJoined)
+            val wordTimings = WordTimingEngine.parseVttInlineWordTimings(rawJoined, startMs, endMs)
             if (primary.isNotBlank() || secondary.isNotBlank()) {
                 result.add(
                     SubtitleCue(
@@ -293,7 +296,8 @@ object SubtitleParser {
                         startMs = startMs,
                         endMs = endMs,
                         primaryText = primary,
-                        secondaryText = secondary
+                        secondaryText = secondary,
+                        wordTimings = wordTimings
                     )
                 )
             }
@@ -337,6 +341,7 @@ object SubtitleParser {
 
                 val rawText = parts[textCol]
                 val (primary, secondary) = splitBilingualLines(rawText)
+                val wordTimings = WordTimingEngine.parseAssKaraokeWordTimings(rawText, startMs, endMs)
                 if (primary.isNotBlank() || secondary.isNotBlank()) {
                     result.add(
                         SubtitleCue(
@@ -344,7 +349,8 @@ object SubtitleParser {
                             startMs = startMs,
                             endMs = endMs,
                             primaryText = primary,
-                            secondaryText = secondary
+                            secondaryText = secondary,
+                            wordTimings = wordTimings
                         )
                     )
                 }

@@ -3,6 +3,9 @@ package com.local.studyplayer.data.subtitle
 import android.content.Context
 import com.local.studyplayer.data.model.SubtitleCue
 import com.local.studyplayer.data.model.VideoItem
+import com.local.studyplayer.data.model.WordTiming
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -11,6 +14,7 @@ import java.util.Locale
 /**
  * Local persistent cache and standard .srt serializer for AI-generated bilingual subtitles.
  * Keys by filename + file size so the same video hits cache whether opened via SAF or MediaStore.
+ * Also persists exact Whisper word-level timestamps in a companion .words.json file when present.
  */
 object AiSubtitleCache {
 
@@ -37,18 +41,74 @@ object AiSubtitleCache {
 
     fun save(context: Context, video: VideoItem, cues: List<SubtitleCue>): File {
         val dir = File(context.filesDir, DIR_NAME).apply { mkdirs() }
-        val file = File(dir, "${cacheKey(video)}.srt")
+        val key = cacheKey(video)
+        val file = File(dir, "$key.srt")
         file.writeText(toSrtString(cues), StandardCharsets.UTF_8)
+
+        val wordsFile = File(dir, "$key.words.json")
+        if (cues.any { it.wordTimings.isNotEmpty() }) {
+            runCatching {
+                val root = JSONArray()
+                cues.forEach { cue ->
+                    val arr = JSONArray()
+                    cue.wordTimings.forEach { wt ->
+                        arr.put(
+                            JSONObject().apply {
+                                put("w", wt.word)
+                                put("s", wt.startMs)
+                                put("e", wt.endMs)
+                            }
+                        )
+                    }
+                    root.put(arr)
+                }
+                wordsFile.writeText(root.toString(), StandardCharsets.UTF_8)
+            }
+        } else if (wordsFile.exists()) {
+            wordsFile.delete()
+        }
         return file
     }
 
     fun load(context: Context, video: VideoItem): List<SubtitleCue>? {
-        val file = File(File(context.filesDir, DIR_NAME), "${cacheKey(video)}.srt")
+        val dir = File(context.filesDir, DIR_NAME)
+        val key = cacheKey(video)
+        val file = File(dir, "$key.srt")
         if (!file.exists() || file.length() == 0L) return null
         val parsed = runCatching {
             SubtitleParser.parseText(file.readText(StandardCharsets.UTF_8), file.name)
-        }.getOrNull()
-        return parsed?.takeIf { it.isNotEmpty() }
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+
+        val wordsFile = File(dir, "$key.words.json")
+        if (!wordsFile.exists() || wordsFile.length() == 0L) return parsed
+
+        val wordGroups = runCatching {
+            val root = JSONArray(wordsFile.readText(StandardCharsets.UTF_8))
+            buildList {
+                for (i in 0 until root.length()) {
+                    val cueArr = root.optJSONArray(i)
+                    val list = mutableListOf<WordTiming>()
+                    if (cueArr != null) {
+                        for (j in 0 until cueArr.length()) {
+                            val obj = cueArr.optJSONObject(j) ?: continue
+                            val w = obj.optString("w")
+                            val s = obj.optLong("s", -1L)
+                            val e = obj.optLong("e", -1L)
+                            if (w.isNotBlank() && s >= 0L && e >= s) {
+                                list.add(WordTiming(w, s, e))
+                            }
+                        }
+                    }
+                    add(list)
+                }
+            }
+        }.getOrNull() ?: return parsed
+
+        if (wordGroups.size != parsed.size) return parsed
+        return parsed.mapIndexed { idx, cue ->
+            val wt = wordGroups[idx]
+            if (wt.isNotEmpty()) cue.copy(wordTimings = wt) else cue
+        }
     }
 
     private fun cacheKey(video: VideoItem): String {

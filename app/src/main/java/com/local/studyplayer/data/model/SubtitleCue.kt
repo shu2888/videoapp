@@ -12,12 +12,19 @@ enum class SubtitleDisplayMode(val label: String) {
     }
 }
 
+data class WordTiming(
+    val word: String,
+    val startMs: Long,
+    val endMs: Long
+)
+
 data class SubtitleCue(
     val index: Int,
     val startMs: Long,
     val endMs: Long,
     val primaryText: String,
-    val secondaryText: String = ""
+    val secondaryText: String = "",
+    val wordTimings: List<WordTiming> = emptyList()
 ) {
     val rawText: String
         get() = listOf(primaryText, secondaryText)

@@ -213,8 +213,8 @@ fun PlayerScreen(
         }
     }
 
-    // Manage orientation & system bar icon contrast (black status bar + white bottom dock in portrait)
-    DisposableEffect(isFullscreen) {
+    // Manage orientation & system bar icon contrast (black status bar + light/dark bottom dock in portrait)
+    DisposableEffect(isFullscreen, uiState.playerDarkTheme) {
         val window = activity?.window
         if (window != null) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -228,7 +228,7 @@ fun PlayerScreen(
             } else {
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 controller.isAppearanceLightStatusBars = false
-                controller.isAppearanceLightNavigationBars = true
+                controller.isAppearanceLightNavigationBars = !uiState.playerDarkTheme
                 controller.show(WindowInsetsCompat.Type.systemBars())
             }
         }
@@ -332,7 +332,10 @@ fun PlayerScreen(
             onSelectRecent = viewModel::selectRecentTranslation,
             onSaveBaiduCredentials = viewModel::saveBaiduTranslateCredentials,
             onCopyResult = { viewModel.showMessage("已复制译文") },
-            onDismiss = { showTranslateSheet = false }
+            onDismiss = {
+                showTranslateSheet = false
+                viewModel.clearSelectedWord()
+            }
         )
     }
 
@@ -362,6 +365,8 @@ fun PlayerScreen(
             onOpenTranslate = { showTranslateSheet = true },
             onOpenTranscript = { showTranscriptSheet = true },
             onToggleFavorite = viewModel::toggleFavorite,
+            onToggleWordFollow = viewModel::setWordFollowEnabled,
+            onTogglePlayerDarkTheme = viewModel::setPlayerDarkTheme,
             onPrevVideo = viewModel::playPreviousInPlaylist,
             onNextVideo = viewModel::playNextInPlaylist,
             onDismiss = { showMoreSheet = false }

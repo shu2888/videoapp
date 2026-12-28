@@ -28,10 +28,12 @@ import com.local.studyplayer.data.model.EmbeddedSubtitleTrack
 import com.local.studyplayer.data.model.SubtitleCue
 import com.local.studyplayer.data.model.SubtitleDisplayMode
 import com.local.studyplayer.data.model.VideoItem
+import com.local.studyplayer.data.model.WordTiming
 import com.local.studyplayer.data.subtitle.AiSubtitleCache
 import com.local.studyplayer.data.subtitle.AiSubtitleGenerator
 import com.local.studyplayer.data.subtitle.BaiduTranslateClient
 import com.local.studyplayer.data.subtitle.SubtitleParser
+import com.local.studyplayer.data.subtitle.WordTimingEngine
 import com.local.studyplayer.service.BackgroundPlaybackBridge
 import com.local.studyplayer.service.BackgroundPlaybackService
 import com.local.studyplayer.ui.common.FormatUtils
@@ -73,6 +75,9 @@ data class PlayerUiState(
     val subtitleSourceLabel: String = "",
     val activeCueIndex: Int = -1,
     val lastValidCueIndex: Int = -1,
+    val activeWordIndex: Int = -1,
+    val wordFollowEnabled: Boolean = true,
+    val playerDarkTheme: Boolean = false,
     val liveEmbeddedPrimary: String = "",
     val liveEmbeddedSecondary: String = "",
     val embeddedTracks: List<EmbeddedSubtitleTrack> = emptyList(),
@@ -184,6 +189,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             volumeBoost = initialVolumeBoost,
             screenBrightness = prefs.getScreenBrightness(),
             backgroundPlaybackEnabled = prefs.getBackgroundPlaybackEnabled(),
+            wordFollowEnabled = prefs.getWordFollowEnabled(),
+            playerDarkTheme = prefs.getPlayerDarkTheme(),
             aiApiConfig = prefs.getAiApiConfig()
         )
     )
@@ -195,6 +202,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var aiSubtitleJob: Job? = null
     private var manualTranslateJob: Job? = null
     private var sleepTimerJob: Job? = null
+
+    // Lightweight 1-cue cache so 40ms word-follow polling does zero allocations
+    private var cachedWordCue: SubtitleCue? = null
+    private var cachedWordTimings: List<WordTiming> = emptyList()
 
     // One-shot clip playback boundary (used by Replay Current Sentence & Shadowing "听原音")
     private var singleClipEndMs: Long? = null
@@ -914,6 +925,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setWordFollowEnabled(enabled: Boolean) {
+        prefs.saveWordFollowEnabled(enabled)
+        _uiState.update {
+            it.copy(
+                wordFollowEnabled = enabled,
+                activeWordIndex = if (enabled) it.activeWordIndex else -1
+            )
+        }
+        showMessage(if (enabled) "已开启逐词绿框跟随" else "已关闭逐词绿框跟随")
+    }
+
+    fun setPlayerDarkTheme(dark: Boolean) {
+        prefs.savePlayerDarkTheme(dark)
+        _uiState.update { it.copy(playerDarkTheme = dark) }
+        showMessage(if (dark) "已切换深色精听主题" else "已切换浅色精听主题")
+    }
+
     fun setVolumeBoost(boost: Float) {
         val clamped = boost.coerceIn(VolumeBoostAudioProcessor.MIN_GAIN, VolumeBoostAudioProcessor.MAX_GAIN)
         volumeBoostProcessor.gainFactor = clamped
@@ -1323,7 +1351,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch {
             while (isActive) {
-                delay(50L)
+                delay(40L)
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
                 val state = _uiState.value
@@ -1350,6 +1378,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     } else {
                         SubtitleParser.findActiveCueIndex(cues, pos, state.subtitleOffsetMs)
                     }
+                } else {
+                    -1
+                }
+
+                // Compute currently spoken word index for live green-box word following
+                val activeWordIdx = if (state.wordFollowEnabled && activeIdx in cues.indices) {
+                    val cue = cues[activeIdx]
+                    val timings = if (cachedWordCue === cue) {
+                        cachedWordTimings
+                    } else {
+                        WordTimingEngine.resolveWordTimings(cue).also {
+                            cachedWordCue = cue
+                            cachedWordTimings = it
+                        }
+                    }
+                    WordTimingEngine.findActiveWordIndex(timings, pos, state.subtitleOffsetMs)
                 } else {
                     -1
                 }
@@ -1382,12 +1426,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
 
+                val shouldClearStaleManualWord = exoPlayer.isPlaying &&
+                    state.selectedWordCueIndex >= 0 &&
+                    activeIdx >= 0 &&
+                    activeIdx != state.selectedWordCueIndex
+
                 _uiState.update { current ->
                     current.copy(
                         currentPositionMs = pos,
                         durationMs = dur ?: current.durationMs,
                         activeCueIndex = activeIdx,
-                        lastValidCueIndex = if (activeIdx >= 0) activeIdx else current.lastValidCueIndex
+                        lastValidCueIndex = if (activeIdx >= 0) activeIdx else current.lastValidCueIndex,
+                        activeWordIndex = activeWordIdx,
+                        selectedWordCueIndex = if (shouldClearStaleManualWord) -1 else current.selectedWordCueIndex,
+                        selectedWordTokenIndex = if (shouldClearStaleManualWord) -1 else current.selectedWordTokenIndex,
+                        selectedWordText = if (shouldClearStaleManualWord) "" else current.selectedWordText
                     )
                 }
             }
