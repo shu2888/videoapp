@@ -343,14 +343,10 @@ fun PlayerScreen(
         MoreSettingsSheet(
             uiState = uiState,
             onSelectSubtitleMode = viewModel::setSubtitleDisplayMode,
-            onSelectVolumeBoost = viewModel::setVolumeBoost,
             onChangeScreenBrightness = viewModel::setScreenBrightness,
-            onChangePrimarySubtitleSize = viewModel::setPrimarySubtitleSizeSp,
-            onChangeSecondarySubtitleSize = viewModel::setSecondarySubtitleSizeSp,
             onChangeFullscreenSubtitlePosition = viewModel::setFullscreenSubtitlePosition,
             onChangeFullscreenSubtitleBgAlpha = viewModel::setFullscreenSubtitleBgAlpha,
             onToggleBackgroundPlayback = viewModel::setBackgroundPlaybackEnabled,
-            onSelectSpeed = viewModel::setPlaybackSpeed,
             onAdjustOffset = viewModel::adjustSubtitleOffset,
             onResetOffset = viewModel::resetSubtitleOffset,
             onGenerateAiSubtitles = triggerAiGeneration,
@@ -446,7 +442,6 @@ private fun VideoControlsOverlay(
     onToggleFullscreen: () -> Unit,
     onCycleSubtitleMode: () -> Unit,
     onToggleSubtitlesVisible: () -> Unit,
-    onCycleVolumeBoost: () -> Unit,
     onCycleSubtitlePosition: () -> Unit,
     onCycleSubtitleBgAlpha: () -> Unit
 ) {
@@ -537,20 +532,6 @@ private fun VideoControlsOverlay(
                     .clip(RoundedCornerShape(6.dp))
                     .background(Color.Black.copy(alpha = 0.6f))
                     .clickable(onClick = onCycleSubtitlePosition)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            // Quick volume boost pill
-            Text(
-                text = "音量 ${(uiState.volumeBoost * 100).toInt()}%",
-                color = if (uiState.volumeBoost > 1.05f) AppColors.SubtitleTag else Color.White,
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.6f))
-                    .clickable(onClick = onCycleVolumeBoost)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
 
@@ -765,26 +746,24 @@ private fun FullscreenPlayerLayout(
                     )
                 }
                 if (displayPrimary.isNotBlank()) {
-                    val fsPrimary = (uiState.primarySubtitleSizeSp * 0.85f).coerceIn(13f, 32f)
                     Text(
                         text = displayPrimary,
                         color = Color.White,
-                        fontSize = fsPrimary.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
-                        lineHeight = (fsPrimary * 1.35f).sp,
+                        lineHeight = 19.sp,
                         style = TextStyle(shadow = textShadow)
                     )
                 }
                 if (displaySecondary.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    val fsSecondary = (uiState.secondarySubtitleSizeSp * 0.88f).coerceIn(11f, 26f)
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = displaySecondary,
                         color = Color(0xFFE0E0E8),
-                        fontSize = fsSecondary.sp,
+                        fontSize = 12.sp,
                         textAlign = TextAlign.Center,
-                        lineHeight = (fsSecondary * 1.38f).sp,
+                        lineHeight = 17.sp,
                         style = TextStyle(shadow = textShadow)
                     )
                 }
@@ -808,7 +787,6 @@ private fun FullscreenPlayerLayout(
                 onToggleFullscreen = onExitFullscreen,
                 onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode,
                 onToggleSubtitlesVisible = viewModel::toggleSubtitlesVisible,
-                onCycleVolumeBoost = viewModel::cycleVolumeBoost,
                 onCycleSubtitlePosition = viewModel::cycleFullscreenSubtitlePosition,
                 onCycleSubtitleBgAlpha = viewModel::cycleFullscreenSubtitleBgAlpha
             )

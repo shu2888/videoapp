@@ -39,7 +39,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DarkMode
@@ -83,11 +82,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -98,7 +94,6 @@ import com.local.studyplayer.data.model.SubtitleCue
 import com.local.studyplayer.data.model.SubtitleDisplayMode
 import com.local.studyplayer.ui.common.FormatUtils
 import com.local.studyplayer.ui.theme.AppColors
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -378,15 +373,13 @@ internal fun TranscriptStudyPortraitLayout(
                 )
             }
 
-            // 5. Screenshot-Exact 3-Row Bottom Control Dock
+            // 5. Streamlined 3-Row Bottom Control Dock
             ThemedBottomStudyDock(
                 uiState = uiState,
                 palette = palette,
-                onCycleSleepTimer = viewModel::cycleSleepTimer,
                 onAbLoopTap = viewModel::handleAbLoopTap,
                 onToggleSentenceStudy = { viewModel.toggleStudyPanel(ActiveStudyPanel.SENTENCE_STUDY) },
                 onToggleSubtitlesVisible = viewModel::toggleSubtitlesVisible,
-                onCycleSpeed = viewModel::cyclePlaybackSpeed,
                 onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode,
                 onOpenMore = onOpenMore,
                 onSeekTo = viewModel::seekTo,
@@ -577,8 +570,6 @@ private fun SyncedTranscriptStage(
                             isActive = isActive,
                             palette = palette,
                             mode = uiState.subtitleDisplayMode,
-                            primarySizeSp = uiState.primarySubtitleSizeSp,
-                            secondarySizeSp = uiState.secondarySubtitleSizeSp,
                             highlightedTokenIndex = highlightedTokenIndex,
                             onCardClick = { onCueClick(cue, isActive) },
                             onWordClick = { tokenIdx, token ->
@@ -607,8 +598,6 @@ private fun SyncedTranscriptStage(
                         isActive = true,
                         palette = palette,
                         mode = uiState.subtitleDisplayMode,
-                        primarySizeSp = uiState.primarySubtitleSizeSp,
-                        secondarySizeSp = uiState.secondarySubtitleSizeSp,
                         highlightedTokenIndex = if (uiState.selectedWordCueIndex == 0) {
                             uiState.selectedWordTokenIndex
                         } else {
@@ -710,8 +699,6 @@ private fun TranscriptCueCard(
     isActive: Boolean,
     palette: TranscriptPalette,
     mode: SubtitleDisplayMode,
-    primarySizeSp: Float,
-    secondarySizeSp: Float,
     highlightedTokenIndex: Int,
     onCardClick: () -> Unit,
     onWordClick: (tokenIndex: Int, rawToken: String) -> Unit
@@ -737,21 +724,21 @@ private fun TranscriptCueCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(cardBg)
             .clickable(onClick = onCardClick)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (showPrimary) {
             val tokens = remember(cue.primaryText) { tokenizeSubtitleWords(cue.primaryText) }
             if (tokens.size > 1) {
-                // Every token keeps identical fixed padding + 1.6dp border width so the live green box
+                // Every token keeps identical fixed padding + 1.4dp border width so the live green box
                 // moves smoothly from word to word with ZERO layout shift or reflow jitter.
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(0.5.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(1.5.dp)
                 ) {
                     tokens.forEachIndexed { tokenIdx, token ->
                         val isHighlighted = tokenIdx == highlightedTokenIndex
@@ -761,19 +748,19 @@ private fun TranscriptCueCard(
                         Text(
                             text = token,
                             color = primaryColor,
-                            fontSize = primarySizeSp.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = (primarySizeSp * 1.26f).sp,
+                            lineHeight = 19.sp,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(5.dp))
                                 .border(
-                                    width = 1.6.dp,
+                                    width = 1.4.dp,
                                     color = borderColor,
-                                    shape = RoundedCornerShape(6.dp)
+                                    shape = RoundedCornerShape(5.dp)
                                 )
                                 .background(fillColor)
                                 .clickable { onWordClick(tokenIdx, token) }
-                                .padding(horizontal = 3.5.dp, vertical = 1.dp)
+                                .padding(horizontal = 2.5.dp, vertical = 1.dp)
                         )
                     }
                 }
@@ -782,19 +769,19 @@ private fun TranscriptCueCard(
                 Text(
                     text = cue.primaryText,
                     color = primaryColor,
-                    fontSize = primarySizeSp.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    lineHeight = (primarySizeSp * 1.36f).sp,
+                    lineHeight = 19.sp,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(5.dp))
                         .border(
-                            width = 1.6.dp,
+                            width = 1.4.dp,
                             color = if (singleHighlighted) palette.wordBorderGreen else Color.Transparent,
-                            shape = RoundedCornerShape(6.dp)
+                            shape = RoundedCornerShape(5.dp)
                         )
                         .background(if (singleHighlighted) palette.wordHighlightFill else Color.Transparent)
                         .clickable { onWordClick(0, cue.primaryText) }
-                        .padding(horizontal = 3.5.dp, vertical = 1.dp)
+                        .padding(horizontal = 2.5.dp, vertical = 1.dp)
                 )
             }
         }
@@ -803,10 +790,10 @@ private fun TranscriptCueCard(
             Text(
                 text = cue.secondaryText,
                 color = secondaryColor,
-                fontSize = secondarySizeSp.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Normal,
-                lineHeight = (secondarySizeSp * 1.48f).sp,
-                modifier = Modifier.padding(horizontal = 3.5.dp)
+                lineHeight = 17.sp,
+                modifier = Modifier.padding(horizontal = 2.5.dp)
             )
         }
     }
@@ -817,11 +804,9 @@ private fun TranscriptCueCard(
 private fun ThemedBottomStudyDock(
     uiState: PlayerUiState,
     palette: TranscriptPalette,
-    onCycleSleepTimer: () -> Unit,
     onAbLoopTap: () -> Unit,
     onToggleSentenceStudy: () -> Unit,
     onToggleSubtitlesVisible: () -> Unit,
-    onCycleSpeed: () -> Unit,
     onCycleSubtitleMode: () -> Unit,
     onOpenMore: () -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -844,18 +829,14 @@ private fun ThemedBottomStudyDock(
             .background(palette.canvasBg)
             .padding(top = 6.dp, bottom = 10.dp)
     ) {
-        // Row 1: 7-Icon Quick Study Toolbar
+        // Row 1: Streamlined 5-Icon Quick Study Toolbar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = 22.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ToolbarIconSlot(onClick = onCycleSleepTimer) {
-                SleepTimerToolbarIcon(remainingSec = uiState.sleepTimerRemainingSec, palette = palette)
-            }
-
             ToolbarIconSlot(onClick = onAbLoopTap) {
                 AbLoopToolbarIcon(
                     hasA = uiState.abLoopStartMs != null,
@@ -877,25 +858,6 @@ private fun ThemedBottomStudyDock(
                 SubtitleMaskToolbarIcon(
                     masked = uiState.subtitleDisplayMode == SubtitleDisplayMode.HIDDEN,
                     palette = palette
-                )
-            }
-
-            ToolbarIconSlot(onClick = onCycleSpeed) {
-                val speedNumber = if (uiState.playbackSpeed % 1f == 0f) {
-                    String.format(Locale.US, "%.1f", uiState.playbackSpeed)
-                } else {
-                    String.format(Locale.US, "%.2f", uiState.playbackSpeed).trimEnd('0')
-                }
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold)) {
-                            append(speedNumber)
-                        }
-                        withStyle(SpanStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold)) {
-                            append("x")
-                        }
-                    },
-                    color = palette.primaryGreen
                 )
             }
 
@@ -1056,36 +1018,6 @@ private fun ToolbarIconSlot(
         contentAlignment = Alignment.Center
     ) {
         content()
-    }
-}
-
-@Composable
-private fun SleepTimerToolbarIcon(remainingSec: Int?, palette: TranscriptPalette) {
-    val tint = if (remainingSec != null) palette.primaryGreen else palette.iconInactive
-    if (remainingSec != null) {
-        val mins = ((remainingSec + 59) / 60).coerceAtLeast(1)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = Icons.Outlined.Alarm,
-                contentDescription = "定时暂停",
-                tint = tint,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = "${mins}m",
-                color = tint,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 10.sp
-            )
-        }
-    } else {
-        Icon(
-            imageVector = Icons.Outlined.Alarm,
-            contentDescription = "定时暂停",
-            tint = tint,
-            modifier = Modifier.size(22.dp)
-        )
     }
 }
 

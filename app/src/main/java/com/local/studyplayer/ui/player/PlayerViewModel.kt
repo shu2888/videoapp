@@ -1,8 +1,6 @@
 package com.local.studyplayer.ui.player
 
 import android.app.Application
-import android.content.Context
-import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.lifecycle.AndroidViewModel
@@ -10,19 +8,14 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.local.studyplayer.StudyPlayerApp
 import com.local.studyplayer.data.media.ShadowingRecorder
-import com.local.studyplayer.data.media.VolumeBoostAudioProcessor
 import com.local.studyplayer.data.model.AiApiConfig
 import com.local.studyplayer.data.model.EmbeddedSubtitleTrack
 import com.local.studyplayer.data.model.SubtitleCue
@@ -64,8 +57,6 @@ data class PlayerUiState(
     val isBuffering: Boolean = false,
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
-    val playbackSpeed: Float = 1.0f,
-    val volumeBoost: Float = VolumeBoostAudioProcessor.DEFAULT_GAIN,
     val screenBrightness: Float = -1.0f,
     val backgroundPlaybackEnabled: Boolean = true,
     val isFavorite: Boolean = false,
@@ -82,8 +73,6 @@ data class PlayerUiState(
     val liveEmbeddedSecondary: String = "",
     val embeddedTracks: List<EmbeddedSubtitleTrack> = emptyList(),
     val subtitleDisplayMode: SubtitleDisplayMode = SubtitleDisplayMode.BILINGUAL,
-    val primarySubtitleSizeSp: Float = 23f,
-    val secondarySubtitleSizeSp: Float = 17f,
     val fullscreenSubtitlePosition: Float = 0.72f,
     val fullscreenSubtitleBgAlpha: Float = 0.55f,
     val subtitleOffsetMs: Long = 0L,
@@ -109,7 +98,6 @@ data class PlayerUiState(
     val autoScrollTranscript: Boolean = true,
     val abLoopStartMs: Long? = null,
     val abLoopEndMs: Long? = null,
-    val sleepTimerRemainingSec: Int? = null,
 
     // Tapped word highlight in scrolling transcript
     val selectedWordCueIndex: Int = -1,
@@ -145,30 +133,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val prefs = app.preferencesStore
     private val shadowingRecorder = ShadowingRecorder(application)
 
-    private val initialVolumeBoost = prefs.getVolumeBoost()
-    private val volumeBoostProcessor = VolumeBoostAudioProcessor(initialGain = initialVolumeBoost)
-    private var loudnessEnhancer: LoudnessEnhancer? = null
-
     val exoPlayer: ExoPlayer = run {
-        val renderersFactory = object : DefaultRenderersFactory(application) {
-            override fun buildAudioSink(
-                context: Context,
-                enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean
-            ): AudioSink {
-                return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(volumeBoostProcessor))
-                    .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .build()
-            }
-        }
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        ExoPlayer.Builder(application, renderersFactory)
+        ExoPlayer.Builder(application)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .setHandleAudioBecomingNoisy(true)
@@ -181,12 +152,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(
         PlayerUiState(
             subtitleDisplayMode = prefs.getSubtitleDisplayMode(),
-            primarySubtitleSizeSp = prefs.getPrimarySubtitleSizeSp(),
-            secondarySubtitleSizeSp = prefs.getSecondarySubtitleSizeSp(),
             fullscreenSubtitlePosition = prefs.getFullscreenSubtitlePosition(),
             fullscreenSubtitleBgAlpha = prefs.getFullscreenSubtitleBgAlpha(),
-            playbackSpeed = prefs.getPlaybackSpeed(),
-            volumeBoost = initialVolumeBoost,
             screenBrightness = prefs.getScreenBrightness(),
             backgroundPlaybackEnabled = prefs.getBackgroundPlaybackEnabled(),
             wordFollowEnabled = prefs.getWordFollowEnabled(),
@@ -201,7 +168,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var messageClearJob: Job? = null
     private var aiSubtitleJob: Job? = null
     private var manualTranslateJob: Job? = null
-    private var sleepTimerJob: Job? = null
 
     // Lightweight 1-cue cache so 40ms word-follow polling does zero allocations
     private var cachedWordCue: SubtitleCue? = null
@@ -232,10 +198,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private val playerListener = object : Player.Listener {
-        override fun onAudioSessionIdChanged(audioSessionId: Int) {
-            attachLoudnessEnhancer(audioSessionId)
-        }
-
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _uiState.update { it.copy(isPlaying = isPlaying) }
             if (!isPlaying) {
@@ -321,8 +283,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     init {
         BackgroundPlaybackService.activeBridge = backgroundBridge
         exoPlayer.addListener(playerListener)
-        exoPlayer.playbackParameters = PlaybackParameters(_uiState.value.playbackSpeed)
-        attachLoudnessEnhancer(exoPlayer.audioSessionId)
         startPositionTicker()
     }
 
@@ -354,6 +314,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 subtitleSourceLabel = "",
                 activeCueIndex = -1,
                 lastValidCueIndex = -1,
+                activeWordIndex = -1,
                 liveEmbeddedPrimary = "",
                 liveEmbeddedSecondary = "",
                 embeddedTracks = emptyList(),
@@ -377,7 +338,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (savedPos > 2000L && (video.durationMs <= 0L || savedPos < video.durationMs - 3000L)) {
             exoPlayer.seekTo(savedPos)
         }
-        exoPlayer.playbackParameters = PlaybackParameters(_uiState.value.playbackSpeed)
         exoPlayer.playWhenReady = true
 
         // Auto-load matched sidecar subtitle first; otherwise fall back to cached AI bilingual subtitle
@@ -796,21 +756,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         showMessage(if (next) "已开启句末自动暂停" else "已关闭句末自动暂停")
     }
 
-    fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 2.0f)
-        exoPlayer.playbackParameters = PlaybackParameters(clamped)
-        prefs.savePlaybackSpeed(clamped)
-        _uiState.update { it.copy(playbackSpeed = clamped) }
-    }
-
-    fun cyclePlaybackSpeed() {
-        val presets = listOf(0.5f, 0.75f, 0.85f, 1.0f, 1.25f, 1.5f, 2.0f)
-        val current = _uiState.value.playbackSpeed
-        val next = presets.firstOrNull { it > current + 0.03f } ?: presets.first()
-        setPlaybackSpeed(next)
-        showMessage("播放倍速：${FormatUtils.formatSpeed(next)}")
-    }
-
     fun handleAbLoopTap() {
         val state = _uiState.value
         val start = state.abLoopStartMs
@@ -850,42 +795,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             else -> {
                 _uiState.update { it.copy(abLoopStartMs = null, abLoopEndMs = null) }
                 showMessage("已关闭 A-B 复读")
-            }
-        }
-    }
-
-    fun cycleSleepTimer() {
-        val currentSec = _uiState.value.sleepTimerRemainingSec
-        val nextMinutes = when {
-            currentSec == null -> 10
-            currentSec <= 10 * 60 -> 20
-            currentSec <= 20 * 60 -> 30
-            currentSec <= 30 * 60 -> 60
-            else -> null
-        }
-        sleepTimerJob?.cancel()
-        sleepTimerJob = null
-        if (nextMinutes == null) {
-            _uiState.update { it.copy(sleepTimerRemainingSec = null) }
-            showMessage("已关闭定时暂停")
-            return
-        }
-        val totalSec = nextMinutes * 60
-        _uiState.update { it.copy(sleepTimerRemainingSec = totalSec) }
-        showMessage("已开启定时暂停：$nextMinutes 分钟后自动暂停")
-        sleepTimerJob = viewModelScope.launch {
-            var remaining = totalSec
-            while (isActive && remaining > 0) {
-                delay(1000L)
-                remaining -= 1
-                _uiState.update { it.copy(sleepTimerRemainingSec = remaining) }
-            }
-            if (isActive) {
-                _uiState.update { it.copy(sleepTimerRemainingSec = null) }
-                if (exoPlayer.isPlaying) {
-                    exoPlayer.pause()
-                }
-                showMessage("定时时间到，已自动暂停播放")
             }
         }
     }
@@ -942,57 +851,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         showMessage(if (dark) "已切换深色精听主题" else "已切换浅色精听主题")
     }
 
-    fun setVolumeBoost(boost: Float) {
-        val clamped = boost.coerceIn(VolumeBoostAudioProcessor.MIN_GAIN, VolumeBoostAudioProcessor.MAX_GAIN)
-        volumeBoostProcessor.gainFactor = clamped
-        exoPlayer.volume = 1.0f
-        applyLoudnessGain(clamped)
-        prefs.saveVolumeBoost(clamped)
-        _uiState.update { it.copy(volumeBoost = clamped) }
-        showMessage("音量增强：${(clamped * 100).toInt()}%")
-    }
-
-    fun cycleVolumeBoost() {
-        val levels = listOf(1.0f, 1.5f, 2.0f, 3.0f, 4.0f)
-        val current = _uiState.value.volumeBoost
-        val next = levels.firstOrNull { it > current + 0.05f } ?: levels.first()
-        setVolumeBoost(next)
-    }
-
-    private fun attachLoudnessEnhancer(audioSessionId: Int) {
-        if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) return
-        releaseLoudnessEnhancer()
-        runCatching {
-            val enhancer = LoudnessEnhancer(audioSessionId)
-            loudnessEnhancer = enhancer
-            applyLoudnessGain(_uiState.value.volumeBoost)
-        }
-    }
-
-    private fun applyLoudnessGain(boost: Float) {
-        val enhancer = loudnessEnhancer ?: return
-        runCatching {
-            // Extra gentle hardware loudness assist on top of PCM gain
-            val targetGainMb = when {
-                boost >= 3.9f -> 900
-                boost >= 2.9f -> 650
-                boost >= 1.9f -> 400
-                boost >= 1.4f -> 200
-                else -> 0
-            }
-            enhancer.setTargetGain(targetGainMb)
-            enhancer.enabled = targetGainMb > 0
-        }
-    }
-
-    private fun releaseLoudnessEnhancer() {
-        loudnessEnhancer?.let { enhancer ->
-            runCatching { enhancer.enabled = false }
-            runCatching { enhancer.release() }
-        }
-        loudnessEnhancer = null
-    }
-
     private var lastVisibleSubtitleMode: SubtitleDisplayMode =
         prefs.getSubtitleDisplayMode().takeIf { it != SubtitleDisplayMode.HIDDEN }
             ?: SubtitleDisplayMode.BILINGUAL
@@ -1015,31 +873,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             lastVisibleSubtitleMode = current
             setSubtitleDisplayMode(SubtitleDisplayMode.HIDDEN)
             showMessage("已隐藏字幕")
-        }
-    }
-
-    fun setPrimarySubtitleSizeSp(sizeSp: Float) {
-        val clamped = sizeSp.coerceIn(14f, 36f)
-        prefs.savePrimarySubtitleSizeSp(clamped)
-        _uiState.update { it.copy(primarySubtitleSizeSp = clamped) }
-    }
-
-    fun setSecondarySubtitleSizeSp(sizeSp: Float) {
-        val clamped = sizeSp.coerceIn(12f, 28f)
-        prefs.saveSecondarySubtitleSizeSp(clamped)
-        _uiState.update { it.copy(secondarySubtitleSizeSp = clamped) }
-    }
-
-    fun applySubtitleSizePreset(primarySp: Float, secondarySp: Float) {
-        val clampedPrimary = primarySp.coerceIn(14f, 36f)
-        val clampedSecondary = secondarySp.coerceIn(12f, 28f)
-        prefs.savePrimarySubtitleSizeSp(clampedPrimary)
-        prefs.saveSecondarySubtitleSizeSp(clampedSecondary)
-        _uiState.update {
-            it.copy(
-                primarySubtitleSizeSp = clampedPrimary,
-                secondarySubtitleSizeSp = clampedSecondary
-            )
         }
     }
 
@@ -1470,9 +1303,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         recordingTimerJob?.cancel()
         aiSubtitleJob?.cancel()
         manualTranslateJob?.cancel()
-        sleepTimerJob?.cancel()
         shadowingRecorder.release()
-        releaseLoudnessEnhancer()
         if (BackgroundPlaybackService.activeBridge === backgroundBridge) {
             BackgroundPlaybackService.activeBridge = null
         }

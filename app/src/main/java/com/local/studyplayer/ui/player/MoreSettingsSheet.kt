@@ -60,14 +60,10 @@ import kotlin.math.roundToInt
 fun MoreSettingsSheet(
     uiState: PlayerUiState,
     onSelectSubtitleMode: (SubtitleDisplayMode) -> Unit,
-    onSelectVolumeBoost: (Float) -> Unit,
     onChangeScreenBrightness: (Float) -> Unit,
-    onChangePrimarySubtitleSize: (Float) -> Unit,
-    onChangeSecondarySubtitleSize: (Float) -> Unit,
     onChangeFullscreenSubtitlePosition: (Float) -> Unit,
     onChangeFullscreenSubtitleBgAlpha: (Float) -> Unit,
     onToggleBackgroundPlayback: (Boolean) -> Unit,
-    onSelectSpeed: (Float) -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
     onGenerateAiSubtitles: () -> Unit,
@@ -86,8 +82,6 @@ fun MoreSettingsSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val speedOptions = listOf(0.5f, 0.75f, 0.85f, 1.0f, 1.25f, 1.5f, 2.0f)
-    val volumeBoostOptions = listOf(1.0f, 1.5f, 2.0f, 3.0f, 4.0f)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -251,25 +245,7 @@ fun MoreSettingsSheet(
                 }
             }
 
-            // 1. Volume Boost (software PCM boost + soft limiter)
-            SectionBlock(title = "音量增强 (${(uiState.volumeBoost * 100).toInt()}%)") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    volumeBoostOptions.forEach { boost ->
-                        val selected = kotlin.math.abs(uiState.volumeBoost - boost) < 0.05f
-                        OptionChip(
-                            label = "${(boost * 100).toInt()}%",
-                            selected = selected,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onSelectVolumeBoost(boost) }
-                        )
-                    }
-                }
-            }
-
-            // 2. Screen Brightness (+/- stepper + follow system reset)
+            // 1. Screen Brightness (+/- stepper + follow system reset)
             val isFollowSystem = uiState.screenBrightness < 0f
             val brightnessPct = if (isFollowSystem) 50 else (uiState.screenBrightness * 100).roundToInt()
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -322,32 +298,7 @@ fun MoreSettingsSheet(
                 )
             }
 
-            // 2. Subtitle Font Size (clean +/- steppers)
-            SectionBlock(
-                title = "字幕文字大小 (主 ${uiState.primarySubtitleSizeSp.roundToInt()}sp / 译 ${uiState.secondarySubtitleSizeSp.roundToInt()}sp)"
-            ) {
-                // Primary subtitle +/- stepper (14sp..36sp)
-                StepperRow(
-                    label = "主字幕",
-                    valueText = "${uiState.primarySubtitleSizeSp.roundToInt()}sp",
-                    canDecrease = uiState.primarySubtitleSizeSp > 14.5f,
-                    canIncrease = uiState.primarySubtitleSizeSp < 35.5f,
-                    onDecrease = { onChangePrimarySubtitleSize((uiState.primarySubtitleSizeSp.roundToInt() - 1).toFloat()) },
-                    onIncrease = { onChangePrimarySubtitleSize((uiState.primarySubtitleSizeSp.roundToInt() + 1).toFloat()) }
-                )
-
-                // Secondary subtitle +/- stepper (12sp..28sp)
-                StepperRow(
-                    label = "译文字",
-                    valueText = "${uiState.secondarySubtitleSizeSp.roundToInt()}sp",
-                    canDecrease = uiState.secondarySubtitleSizeSp > 12.5f,
-                    canIncrease = uiState.secondarySubtitleSizeSp < 27.5f,
-                    onDecrease = { onChangeSecondarySubtitleSize((uiState.secondarySubtitleSizeSp.roundToInt() - 1).toFloat()) },
-                    onIncrease = { onChangeSecondarySubtitleSize((uiState.secondarySubtitleSizeSp.roundToInt() + 1).toFloat()) }
-                )
-            }
-
-            // 3. Fullscreen Subtitle Vertical Position (clean +/- stepper)
+            // 2. Fullscreen Subtitle Vertical Position (clean +/- stepper)
             SectionBlock(
                 title = "全屏翻译字幕位置 (${(uiState.fullscreenSubtitlePosition * 100).roundToInt()}% · 全屏也可直接上下拖动)"
             ) {
@@ -366,7 +317,7 @@ fun MoreSettingsSheet(
                 )
             }
 
-            // 4. Fullscreen Subtitle Background Opacity (clean +/- stepper)
+            // 3. Fullscreen Subtitle Background Opacity (clean +/- stepper)
             SectionBlock(
                 title = "全屏字幕背景不透明度 (${(uiState.fullscreenSubtitleBgAlpha * 100).roundToInt()}%)"
             ) {
@@ -394,25 +345,6 @@ fun MoreSettingsSheet(
                             selected = selected,
                             modifier = Modifier.weight(1f),
                             onClick = { onSelectSubtitleMode(mode) }
-                        )
-                    }
-                }
-            }
-
-            // 3. Playback Speed
-            SectionBlock(title = "播放倍速 (${FormatUtils.formatSpeed(uiState.playbackSpeed)})") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    speedOptions.forEach { spd ->
-                        val selected = kotlin.math.abs(uiState.playbackSpeed - spd) < 0.01f
-                        OptionChip(
-                            label = FormatUtils.formatSpeed(spd),
-                            selected = selected,
-                            onClick = { onSelectSpeed(spd) }
                         )
                     }
                 }
