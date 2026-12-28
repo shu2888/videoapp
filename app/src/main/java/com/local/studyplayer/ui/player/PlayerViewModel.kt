@@ -34,6 +34,7 @@ import com.local.studyplayer.data.subtitle.BaiduTranslateClient
 import com.local.studyplayer.data.subtitle.SubtitleParser
 import com.local.studyplayer.service.BackgroundPlaybackBridge
 import com.local.studyplayer.service.BackgroundPlaybackService
+import com.local.studyplayer.ui.common.FormatUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -100,6 +101,15 @@ data class PlayerUiState(
     val activePanel: ActiveStudyPanel = ActiveStudyPanel.NONE,
     val isSingleSentenceLoop: Boolean = false,
     val autoPauseAfterSentence: Boolean = false,
+    val autoScrollTranscript: Boolean = true,
+    val abLoopStartMs: Long? = null,
+    val abLoopEndMs: Long? = null,
+    val sleepTimerRemainingSec: Int? = null,
+
+    // Tapped word highlight in scrolling transcript
+    val selectedWordCueIndex: Int = -1,
+    val selectedWordTokenIndex: Int = -1,
+    val selectedWordText: String = "",
 
     // Shadowing state
     val isRecording: Boolean = false,
@@ -184,6 +194,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var messageClearJob: Job? = null
     private var aiSubtitleJob: Job? = null
     private var manualTranslateJob: Job? = null
+    private var sleepTimerJob: Job? = null
 
     // One-shot clip playback boundary (used by Replay Current Sentence & Shadowing "听原音")
     private var singleClipEndMs: Long? = null
@@ -338,6 +349,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 subtitleOffsetMs = 0L,
                 bookmarkedCueIndices = bookmarks,
                 isSingleSentenceLoop = false,
+                abLoopStartMs = null,
+                abLoopEndMs = null,
+                selectedWordCueIndex = -1,
+                selectedWordTokenIndex = -1,
+                selectedWordText = "",
                 isGeneratingAiSubtitles = false,
                 aiGenerationStatus = "",
                 hasShadowingRecording = shadowingRecorder.hasRecording
@@ -738,7 +754,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 isSingleSentenceLoop = next,
-                autoPauseAfterSentence = if (next) false else it.autoPauseAfterSentence
+                autoPauseAfterSentence = if (next) false else it.autoPauseAfterSentence,
+                abLoopStartMs = if (next) null else it.abLoopStartMs,
+                abLoopEndMs = if (next) null else it.abLoopEndMs
             )
         }
         if (next) {
@@ -772,6 +790,128 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         exoPlayer.playbackParameters = PlaybackParameters(clamped)
         prefs.savePlaybackSpeed(clamped)
         _uiState.update { it.copy(playbackSpeed = clamped) }
+    }
+
+    fun cyclePlaybackSpeed() {
+        val presets = listOf(0.5f, 0.75f, 0.85f, 1.0f, 1.25f, 1.5f, 2.0f)
+        val current = _uiState.value.playbackSpeed
+        val next = presets.firstOrNull { it > current + 0.03f } ?: presets.first()
+        setPlaybackSpeed(next)
+        showMessage("播放倍速：${FormatUtils.formatSpeed(next)}")
+    }
+
+    fun handleAbLoopTap() {
+        val state = _uiState.value
+        val start = state.abLoopStartMs
+        val end = state.abLoopEndMs
+        val now = exoPlayer.currentPosition.coerceAtLeast(0L)
+        when {
+            start == null -> {
+                _uiState.update {
+                    it.copy(
+                        abLoopStartMs = now,
+                        abLoopEndMs = null,
+                        isSingleSentenceLoop = false,
+                        autoPauseAfterSentence = false
+                    )
+                }
+                showMessage("已设 A 点 ${FormatUtils.formatDuration(now)}，再点一次设 B 点")
+            }
+
+            end == null -> {
+                if (now > start + 300L) {
+                    _uiState.update {
+                        it.copy(
+                            abLoopEndMs = now,
+                            isSingleSentenceLoop = false,
+                            autoPauseAfterSentence = false
+                        )
+                    }
+                    exoPlayer.seekTo(start)
+                    exoPlayer.play()
+                    showMessage("已开启 A-B 复读 (${FormatUtils.formatDuration(start)} - ${FormatUtils.formatDuration(now)})")
+                } else {
+                    _uiState.update { it.copy(abLoopStartMs = null, abLoopEndMs = null) }
+                    showMessage("B 点需晚于 A 点，已重置")
+                }
+            }
+
+            else -> {
+                _uiState.update { it.copy(abLoopStartMs = null, abLoopEndMs = null) }
+                showMessage("已关闭 A-B 复读")
+            }
+        }
+    }
+
+    fun cycleSleepTimer() {
+        val currentSec = _uiState.value.sleepTimerRemainingSec
+        val nextMinutes = when {
+            currentSec == null -> 10
+            currentSec <= 10 * 60 -> 20
+            currentSec <= 20 * 60 -> 30
+            currentSec <= 30 * 60 -> 60
+            else -> null
+        }
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (nextMinutes == null) {
+            _uiState.update { it.copy(sleepTimerRemainingSec = null) }
+            showMessage("已关闭定时暂停")
+            return
+        }
+        val totalSec = nextMinutes * 60
+        _uiState.update { it.copy(sleepTimerRemainingSec = totalSec) }
+        showMessage("已开启定时暂停：$nextMinutes 分钟后自动暂停")
+        sleepTimerJob = viewModelScope.launch {
+            var remaining = totalSec
+            while (isActive && remaining > 0) {
+                delay(1000L)
+                remaining -= 1
+                _uiState.update { it.copy(sleepTimerRemainingSec = remaining) }
+            }
+            if (isActive) {
+                _uiState.update { it.copy(sleepTimerRemainingSec = null) }
+                if (exoPlayer.isPlaying) {
+                    exoPlayer.pause()
+                }
+                showMessage("定时时间到，已自动暂停播放")
+            }
+        }
+    }
+
+    fun toggleAutoScrollTranscript() {
+        val next = !_uiState.value.autoScrollTranscript
+        _uiState.update { it.copy(autoScrollTranscript = next) }
+        showMessage(if (next) "已开启字幕自动跟随" else "已暂停字幕自动跟随")
+    }
+
+    fun selectWordAndTranslate(cueIndex: Int, tokenIndex: Int, rawToken: String) {
+        val cleaned = cleanWordForLookup(rawToken)
+        if (cleaned.isBlank()) return
+        _uiState.update {
+            it.copy(
+                selectedWordCueIndex = cueIndex,
+                selectedWordTokenIndex = tokenIndex,
+                selectedWordText = cleaned,
+                manualTranslateInput = cleaned,
+                manualTranslateError = null
+            )
+        }
+        if (_uiState.value.aiApiConfig.isBaiduTranslateConfigured) {
+            submitManualTranslation()
+        }
+    }
+
+    fun clearSelectedWord() {
+        if (_uiState.value.selectedWordCueIndex != -1) {
+            _uiState.update {
+                it.copy(
+                    selectedWordCueIndex = -1,
+                    selectedWordTokenIndex = -1,
+                    selectedWordText = ""
+                )
+            }
+        }
     }
 
     fun setVolumeBoost(boost: Float) {
@@ -1214,8 +1354,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     -1
                 }
 
-                // Enforce single sentence loop
-                if (state.isSingleSentenceLoop && exoPlayer.isPlaying && cues.isNotEmpty()) {
+                // Enforce A-B segment loop, single sentence loop, or auto-pause at cue end
+                val abStart = state.abLoopStartMs
+                val abEnd = state.abLoopEndMs
+                if (abStart != null && abEnd != null && exoPlayer.isPlaying) {
+                    if (pos >= abEnd) {
+                        exoPlayer.seekTo(abStart)
+                    }
+                } else if (state.isSingleSentenceLoop && exoPlayer.isPlaying && cues.isNotEmpty()) {
                     val loopCue = state.focusCueForStudy
                     if (loopCue != null) {
                         val endBound = (loopCue.endMs - state.subtitleOffsetMs).coerceAtLeast(loopCue.startMs + 200L)
@@ -1271,6 +1417,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         recordingTimerJob?.cancel()
         aiSubtitleJob?.cancel()
         manualTranslateJob?.cancel()
+        sleepTimerJob?.cancel()
         shadowingRecorder.release()
         releaseLoudnessEnhancer()
         if (BackgroundPlaybackService.activeBridge === backgroundBridge) {
@@ -1281,4 +1428,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         exoPlayer.release()
         super.onCleared()
     }
+}
+
+internal fun tokenizeSubtitleWords(text: String): List<String> {
+    return text.trim()
+        .split(Regex("\\s+"))
+        .filter { it.isNotEmpty() }
+}
+
+internal fun cleanWordForLookup(rawToken: String): String {
+    val trimmed = rawToken.trim()
+    if (trimmed.isEmpty()) return ""
+    val stripped = trimmed.trim { ch ->
+        !(ch.isLetterOrDigit() || ch == '\'' || ch == '-' || ch == '’')
+    }
+    return stripped.ifBlank { trimmed }
 }

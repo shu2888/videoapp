@@ -18,14 +18,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.SaveAlt
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,6 +76,11 @@ fun MoreSettingsSheet(
     onPickExternalSubtitle: () -> Unit,
     onSelectEmbeddedTrack: (EmbeddedSubtitleTrack?) -> Unit,
     onToggleFullscreen: () -> Unit,
+    onOpenTranslate: () -> Unit,
+    onOpenTranscript: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onPrevVideo: () -> Unit,
+    onNextVideo: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -90,11 +102,84 @@ fun MoreSettingsSheet(
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             Text(
-                text = "播放与字幕设置",
+                text = uiState.video?.title?.ifBlank { "播放与字幕设置" } ?: "播放与字幕设置",
                 color = AppColors.TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2
             )
+
+            // Quick utility row (Translate, Transcript, Fullscreen, Favorite)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickSheetAction(
+                    icon = Icons.Outlined.Translate,
+                    label = "百度翻译",
+                    tint = AppColors.SubtitleTag,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onOpenTranslate()
+                    }
+                )
+                QuickSheetAction(
+                    icon = Icons.AutoMirrored.Outlined.Article,
+                    label = "台词本",
+                    tint = AppColors.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onOpenTranscript()
+                    }
+                )
+                QuickSheetAction(
+                    icon = Icons.Outlined.Fullscreen,
+                    label = "全屏播放",
+                    tint = AppColors.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onToggleFullscreen()
+                    }
+                )
+                QuickSheetAction(
+                    icon = if (uiState.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    label = if (uiState.isFavorite) "已收藏" else "收藏视频",
+                    tint = if (uiState.isFavorite) AppColors.FavoriteRed else AppColors.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                    onClick = onToggleFavorite
+                )
+            }
+
+            if (uiState.playlist.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickSheetAction(
+                        icon = Icons.Rounded.SkipPrevious,
+                        label = "上一个视频",
+                        tint = AppColors.TextPrimary,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onDismiss()
+                            onPrevVideo()
+                        }
+                    )
+                    QuickSheetAction(
+                        icon = Icons.Rounded.SkipNext,
+                        label = "下一个视频",
+                        tint = AppColors.TextPrimary,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onDismiss()
+                            onNextVideo()
+                        }
+                    )
+                }
+            }
 
             // 1. Volume Boost (software PCM boost + soft limiter)
             SectionBlock(title = "音量增强 (${(uiState.volumeBoost * 100).toInt()}%)") {
@@ -638,5 +723,37 @@ private fun StepperRow(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun QuickSheetAction(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(AppColors.SurfaceElevated)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            color = AppColors.TextPrimary,
+            fontSize = 11.sp,
+            maxLines = 1
+        )
     }
 }
