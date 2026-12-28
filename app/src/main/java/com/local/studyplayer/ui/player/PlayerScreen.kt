@@ -348,7 +348,7 @@ fun PlayerScreen(
             onClear = viewModel::clearManualTranslation,
             onTranslate = viewModel::submitManualTranslation,
             onSelectRecent = viewModel::selectRecentTranslation,
-            onOpenAiConfig = { showAiConfigDialog = true },
+            onSaveBaiduCredentials = viewModel::saveBaiduTranslateCredentials,
             onCopyResult = { viewModel.showMessage("已复制译文") },
             onDismiss = { showTranslateSheet = false }
         )

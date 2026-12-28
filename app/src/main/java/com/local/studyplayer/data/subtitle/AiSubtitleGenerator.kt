@@ -9,7 +9,6 @@ import com.local.studyplayer.data.model.SubtitleCue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.FileInputStream
@@ -19,19 +18,16 @@ import java.nio.charset.StandardCharsets
 import kotlin.coroutines.coroutineContext
 
 /**
- * OpenAI-compatible AI pipeline:
+ * Video speech-to-bilingual-subtitle pipeline:
  * 1. Extracts local video audio chunks (AudioExtractor)
- * 2. Transcribes each chunk via POST {asrBaseUrl}/audio/transcriptions (SRT / verbose_json / json fallback)
- * 3. Translates cues into idiomatic Simplified Chinese in batches via POST {chatBaseUrl}/chat/completions
+ * 2. Transcribes each chunk via OpenAI-compatible POST {asrBaseUrl}/audio/transcriptions
+ * 3. Translates cues into Simplified Chinese via Baidu Translate API (BaiduTranslateClient)
  */
 object AiSubtitleGenerator {
 
-    private const val TRANSLATION_BATCH_SIZE = 25
     private const val CONNECT_TIMEOUT_MS = 25_000
     private const val READ_TIMEOUT_MS = 180_000
     private const val NON_TIMESTAMP_ASR_CHUNK_MS = 25_000L
-    private val CJK_CHAR_REGEX = Regex("""[\u4E00-\u9FFF]""")
-    private val NUMBERED_LINE_REGEX = Regex("""^\s*(?:\[(\d+)]|(\d+)[.)、:：])\s*(.+)$""")
 
     suspend fun generateBilingualSubtitles(
         context: Context,
@@ -39,7 +35,8 @@ object AiSubtitleGenerator {
         config: AiApiConfig,
         onProgress: (String) -> Unit
     ): List<SubtitleCue> = withContext(Dispatchers.IO) {
-        require(config.isConfigured) { "请先配置 OpenAI 兼容接口地址、API Key 和模型名称" }
+        require(config.isAsrConfigured) { "请先配置语音识别接口地址、API Key 和模型名称" }
+        require(config.isBaiduTranslateConfigured) { "请先配置百度翻译 APP ID 和密钥" }
 
         val nonTimestampAsr = isNonTimestampAsr(config)
         val chunks = AudioExtractor.extractAudioChunks(
@@ -131,230 +128,20 @@ object AiSubtitleGenerator {
         config: AiApiConfig,
         onProgress: (String) -> Unit
     ): List<SubtitleCue> {
-        val result = cues.toMutableList()
-        val endpoint = normalizeEndpoint(config.effectiveChatBaseUrl, "chat/completions")
-        val total = cues.size
-
-        var start = 0
-        while (start < total) {
-            coroutineContext.ensureActive()
-            val end = minOf(start + TRANSLATION_BATCH_SIZE, total)
-            onProgress("正在翻译中文字幕 ($end/$total)...")
-
-            val batch = cues.subList(start, end)
-            // Skip batch if every cue is already predominantly Chinese
-            val needsTranslation = batch.any { !isPredominantlyChinese(it.primaryText) }
-            if (needsTranslation) {
-                val promptLines = batch.mapIndexed { idx, cue ->
-                    "[${idx + 1}] ${cue.primaryText.replace("\n", " ").trim()}"
-                }.joinToString("\n")
-
-                val translatedMap = requestBatchTranslation(
-                    endpointUrl = endpoint,
-                    apiKey = config.effectiveChatApiKey,
-                    model = config.chatModel,
-                    numberedLines = promptLines,
-                    expectedCount = batch.size
-                )
-
-                for (localIdx in batch.indices) {
-                    val cue = batch[localIdx]
-                    val zh = translatedMap[localIdx + 1]?.trim().orEmpty()
-                    if (zh.isNotBlank() && zh != cue.primaryText.trim()) {
-                        result[start + localIdx] = cue.copy(secondaryText = zh)
-                    }
-                }
+        val translatedLines = BaiduTranslateClient.translateLinesToChinese(
+            lines = cues.map { it.primaryText },
+            config = config,
+            onProgress = { completed, total ->
+                onProgress("百度翻译中文字幕 ($completed/$total)...")
             }
-            start = end
-        }
-        return result
-    }
-
-    private fun requestBatchTranslation(
-        endpointUrl: String,
-        apiKey: String,
-        model: String,
-        numberedLines: String,
-        expectedCount: Int
-    ): Map<Int, String> {
-        val systemPrompt =
-            "You are a professional movie subtitle translator. Translate each numbered line into natural, concise Simplified Chinese suitable for video subtitles. Return ONLY the numbered translations in the exact format `[1] 中文翻译`, one line per item, with no explanations or extra text."
-
-        val messages = JSONArray().apply {
-            put(JSONObject().put("role", "system").put("content", systemPrompt))
-            put(JSONObject().put("role", "user").put("content", numberedLines))
-        }
-        val payload = JSONObject().apply {
-            put("model", model)
-            put("temperature", 0.2)
-            put("messages", messages)
-        }.toString()
-
-        val conn = (URL(endpointUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            doOutput = true
-            setRequestProperty("Authorization", "Bearer $apiKey")
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            setRequestProperty("Accept", "application/json")
-        }
-
-        try {
-            conn.outputStream.use { os ->
-                os.write(payload.toByteArray(StandardCharsets.UTF_8))
-            }
-            val status = conn.responseCode
-            val respText = readResponseStream(conn, status)
-            if (status !in 200..299) {
-                throw HttpApiException(status, "翻译接口错误 ($status): ${extractErrorMessage(respText)}")
-            }
-            val root = JSONObject(respText)
-            val content = root.optJSONArray("choices")
-                ?.optJSONObject(0)
-                ?.optJSONObject("message")
-                ?.optString("content")
-                .orEmpty()
-            return parseNumberedTranslations(content, expectedCount)
-        } finally {
-            conn.disconnect()
-        }
-    }
-
-    enum class TranslationDirection(val label: String) {
-        AUTO("自动互译"),
-        TO_ZH("译为中文"),
-        TO_EN("译为英文")
-    }
-
-    data class ManualTranslationResult(
-        val sourceText: String,
-        val direction: TranslationDirection,
-        val translatedText: String,
-        val details: String = ""
-    )
-
-    suspend fun translateManualText(
-        text: String,
-        direction: TranslationDirection,
-        config: AiApiConfig
-    ): ManualTranslationResult = withContext(Dispatchers.IO) {
-        val cleanInput = text.trim()
-        require(cleanInput.isNotBlank()) { "请输入要翻译的单词或句子" }
-        require(config.isChatConfigured) { "请先配置翻译接口地址、API Key 和对话模型" }
-
-        val targetRule = when (direction) {
-            TranslationDirection.AUTO -> if (isPredominantlyChinese(cleanInput)) {
-                "Translate the Chinese input into natural, idiomatic English."
+        )
+        return cues.mapIndexed { idx, cue ->
+            val zh = translatedLines.getOrNull(idx).orEmpty().trim()
+            if (zh.isNotBlank() && zh != cue.primaryText.trim()) {
+                cue.copy(secondaryText = zh)
             } else {
-                "Translate the input into natural, idiomatic Simplified Chinese."
+                cue
             }
-            TranslationDirection.TO_ZH -> "Translate the input into natural, idiomatic Simplified Chinese."
-            TranslationDirection.TO_EN -> "Translate the input into natural, idiomatic English."
-        }
-
-        val isShortWordOrPhrase = cleanInput.length <= 36 &&
-            !cleanInput.contains('\n') &&
-            cleanInput.split(Regex("\\s+")).size <= 4 &&
-            !cleanInput.any { it in ".!?。！？" }
-
-        val detailInstruction = if (isShortWordOrPhrase) {
-            "In `details`, concisely provide: pronunciation/phonetic (if applicable), part(s) of speech & common meanings, and 1 short natural example sentence with Chinese translation."
-        } else {
-            "In `details`, concisely list 1-3 key words, phrases, or grammar points from the input with brief explanations in Chinese."
-        }
-
-        val systemPrompt = buildString {
-            append("You are an expert bilingual dictionary and language-learning translator. ")
-            append(targetRule)
-            append(" ")
-            append(detailInstruction)
-            append(" Respond ONLY with a valid JSON object containing two string fields: ")
-            append("{\"translation\": \"...\", \"details\": \"...\"}. ")
-            append("Do not wrap with markdown fences or add extra commentary.")
-        }
-
-        val endpoint = normalizeEndpoint(config.effectiveChatBaseUrl, "chat/completions")
-        val messages = JSONArray().apply {
-            put(JSONObject().put("role", "system").put("content", systemPrompt))
-            put(JSONObject().put("role", "user").put("content", cleanInput))
-        }
-        val payload = JSONObject().apply {
-            put("model", config.chatModel)
-            put("temperature", 0.2)
-            put("messages", messages)
-        }.toString()
-
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = 60_000
-            doOutput = true
-            setRequestProperty("Authorization", "Bearer ${config.effectiveChatApiKey}")
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            setRequestProperty("Accept", "application/json")
-        }
-
-        try {
-            conn.outputStream.use { os ->
-                os.write(payload.toByteArray(StandardCharsets.UTF_8))
-            }
-            val status = conn.responseCode
-            val respText = readResponseStream(conn, status)
-            if (status !in 200..299) {
-                throw HttpApiException(status, "翻译接口错误 ($status): ${extractErrorMessage(respText)}")
-            }
-            val root = JSONObject(respText)
-            val content = root.optJSONArray("choices")
-                ?.optJSONObject(0)
-                ?.optJSONObject("message")
-                ?.optString("content")
-                .orEmpty()
-            val (translated, details) = parseManualTranslationResponse(content)
-            if (translated.isBlank()) {
-                throw IllegalStateException("翻译接口未返回有效译文")
-            }
-            ManualTranslationResult(
-                sourceText = cleanInput,
-                direction = direction,
-                translatedText = translated,
-                details = details
-            )
-        } finally {
-            conn.disconnect()
-        }
-    }
-
-    internal fun parseManualTranslationResponse(rawContent: String): Pair<String, String> {
-        // Strip optional <think>...</think> reasoning blocks and markdown code fences
-        val withoutThink = rawContent
-            .replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("```(?:json)?", RegexOption.IGNORE_CASE), "")
-            .replace("```", "")
-            .trim()
-        if (withoutThink.isBlank()) return "" to ""
-
-        val jsonStart = withoutThink.indexOf('{')
-        val jsonEnd = withoutThink.lastIndexOf('}')
-        if (jsonStart >= 0 && jsonEnd > jsonStart) {
-            val candidate = withoutThink.substring(jsonStart, jsonEnd + 1)
-            val obj = runCatching { JSONObject(candidate) }.getOrNull()
-            if (obj != null) {
-                val translation = obj.optString("translation", "").trim()
-                val details = obj.optString("details", "").trim()
-                if (translation.isNotBlank()) {
-                    return translation to details
-                }
-            }
-        }
-
-        // Plain-text fallback if model returned non-JSON text
-        val lines = withoutThink.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        if (lines.isEmpty()) return "" to ""
-        return if (lines.size == 1) {
-            lines[0] to ""
-        } else {
-            lines.first() to lines.drop(1).joinToString("\n")
         }
     }
 
@@ -491,37 +278,6 @@ object AiSubtitleGenerator {
         return splitPlainTextIntoTimedCues(trimmed, chunkStartOffsetMs, chunkDurationMs)
     }
 
-    internal fun parseNumberedTranslations(
-        content: String,
-        expectedCount: Int
-    ): Map<Int, String> {
-        val cleaned = content
-            .replace("```text", "")
-            .replace("```", "")
-            .trim()
-        val result = linkedMapOf<Int, String>()
-        val nonEmptyLines = cleaned.lines().map { it.trim() }.filter { it.isNotEmpty() }
-
-        for (line in nonEmptyLines) {
-            val match = NUMBERED_LINE_REGEX.find(line)
-            if (match != null) {
-                val num = (match.groupValues[1].ifBlank { match.groupValues[2] }).toIntOrNull()
-                val text = match.groupValues[3].trim()
-                if (num != null && num in 1..expectedCount && text.isNotBlank()) {
-                    result[num] = text
-                }
-            }
-        }
-
-        // Positional fallback if LLM omitted numbering but returned exact line count
-        if (result.isEmpty() && nonEmptyLines.size == expectedCount) {
-            nonEmptyLines.forEachIndexed { idx, line ->
-                result[idx + 1] = line
-            }
-        }
-        return result
-    }
-
     internal fun normalizeEndpoint(baseUrl: String, path: String): String {
         val cleanBase = baseUrl.trim().trimEnd('/')
         val cleanPath = path.trimStart('/')
@@ -593,13 +349,6 @@ object AiSubtitleGenerator {
             cursorMs = endMs
             cue
         }
-    }
-
-    private fun isPredominantlyChinese(text: String): Boolean {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return true
-        val cjk = CJK_CHAR_REGEX.findAll(trimmed).count()
-        return cjk >= 2 && cjk * 2 >= trimmed.length
     }
 
     private fun readResponseStream(conn: HttpURLConnection, status: Int): String {

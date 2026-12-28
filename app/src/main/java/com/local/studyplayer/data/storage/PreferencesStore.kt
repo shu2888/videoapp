@@ -181,14 +181,12 @@ class PreferencesStore(context: Context) {
         return try {
             val obj = JSONObject(raw)
             com.local.studyplayer.data.model.AiApiConfig(
-                asrBaseUrl = obj.optString("asrBaseUrl", "https://api.groq.com/openai/v1"),
+                asrBaseUrl = obj.optString("asrBaseUrl", "https://api.siliconflow.cn/v1"),
                 asrApiKey = obj.optString("asrApiKey", ""),
-                asrModel = obj.optString("asrModel", "whisper-large-v3-turbo"),
-                useSameEndpointForTranslation = obj.optBoolean("useSameEndpointForTranslation", true),
-                chatBaseUrl = obj.optString("chatBaseUrl", "https://api.groq.com/openai/v1"),
-                chatApiKey = obj.optString("chatApiKey", ""),
-                chatModel = obj.optString("chatModel", "llama-3.3-70b-versatile"),
-                sourceLanguage = obj.optString("sourceLanguage", "auto")
+                asrModel = obj.optString("asrModel", "FunAudioLLM/SenseVoiceSmall"),
+                sourceLanguage = obj.optString("sourceLanguage", "auto"),
+                baiduAppId = obj.optString("baiduAppId", ""),
+                baiduSecretKey = obj.optString("baiduSecretKey", "")
             )
         } catch (_: Exception) {
             com.local.studyplayer.data.model.AiApiConfig()
@@ -200,11 +198,9 @@ class PreferencesStore(context: Context) {
             put("asrBaseUrl", config.asrBaseUrl.trim().trimEnd('/'))
             put("asrApiKey", config.asrApiKey.trim())
             put("asrModel", config.asrModel.trim())
-            put("useSameEndpointForTranslation", config.useSameEndpointForTranslation)
-            put("chatBaseUrl", config.chatBaseUrl.trim().trimEnd('/'))
-            put("chatApiKey", config.chatApiKey.trim())
-            put("chatModel", config.chatModel.trim())
             put("sourceLanguage", config.sourceLanguage.trim().ifBlank { "auto" })
+            put("baiduAppId", config.baiduAppId.trim())
+            put("baiduSecretKey", config.baiduSecretKey.trim())
         }
         prefs.edit().putString(KEY_AI_API_CONFIG, obj.toString()).apply()
     }

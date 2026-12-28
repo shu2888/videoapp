@@ -333,8 +333,8 @@ fun MoreSettingsSheet(
 
             HorizontalDivider(color = AppColors.Divider)
 
-            // AI Speech Recognition & Chinese Subtitle Translation
-            SectionBlock(title = "AI 语音识别翻译字幕 (OpenAI 兼容接口)") {
+            // AI Speech Recognition & Baidu Subtitle Translation
+            SectionBlock(title = "语音识别 + 百度翻译字幕") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -343,7 +343,7 @@ fun MoreSettingsSheet(
                         icon = Icons.Outlined.AutoAwesome,
                         title = if (uiState.isGeneratingAiSubtitles) "正在生成字幕..." else "AI 生成双语字幕",
                         subtitle = if (uiState.aiApiConfig.isConfigured) {
-                            uiState.aiApiConfig.asrModel
+                            "${uiState.aiApiConfig.asrModel.substringAfterLast('/')} + 百度翻译"
                         } else {
                             "点击先配置接口"
                         },
@@ -355,8 +355,8 @@ fun MoreSettingsSheet(
                     )
                     ActionCardButton(
                         icon = Icons.Outlined.Tune,
-                        title = "配置 AI 接口",
-                        subtitle = if (uiState.aiApiConfig.isConfigured) "已配置 · 点击修改" else "填 Base URL & Key",
+                        title = "配置识别与翻译",
+                        subtitle = if (uiState.aiApiConfig.isBaiduTranslateConfigured) "百度翻译已配 · 点击修改" else "填百度 APP ID & 密钥",
                         modifier = Modifier.weight(1f),
                         onClick = {
                             onDismiss()

@@ -1,33 +1,25 @@
 package com.local.studyplayer.data.model
 
 /**
- * Configuration for OpenAI-compatible speech recognition (ASR) and subtitle translation.
+ * Configuration for speech recognition (OpenAI-compatible ASR) and Baidu Translate API.
  * Stored strictly on-device in SharedPreferences.
  */
 data class AiApiConfig(
-    val asrBaseUrl: String = "https://api.groq.com/openai/v1",
+    val asrBaseUrl: String = "https://api.siliconflow.cn/v1",
     val asrApiKey: String = "",
-    val asrModel: String = "whisper-large-v3-turbo",
-    val useSameEndpointForTranslation: Boolean = true,
-    val chatBaseUrl: String = "https://api.groq.com/openai/v1",
-    val chatApiKey: String = "",
-    val chatModel: String = "llama-3.3-70b-versatile",
-    val sourceLanguage: String = "auto" // "auto", "en", "ja", "ko"
+    val asrModel: String = "FunAudioLLM/SenseVoiceSmall",
+    val sourceLanguage: String = "auto", // "auto", "en", "ja", "ko"
+    val baiduAppId: String = "",
+    val baiduSecretKey: String = ""
 ) {
-    val effectiveChatBaseUrl: String
-        get() = if (useSameEndpointForTranslation) asrBaseUrl else chatBaseUrl
+    val isBaiduTranslateConfigured: Boolean
+        get() = baiduAppId.isNotBlank() && baiduSecretKey.isNotBlank()
 
-    val effectiveChatApiKey: String
-        get() = if (useSameEndpointForTranslation) asrApiKey else chatApiKey
-
-    val isChatConfigured: Boolean
-        get() = effectiveChatBaseUrl.isNotBlank() &&
-            effectiveChatApiKey.isNotBlank() &&
-            chatModel.isNotBlank()
-
-    val isConfigured: Boolean
+    val isAsrConfigured: Boolean
         get() = asrBaseUrl.isNotBlank() &&
             asrApiKey.isNotBlank() &&
-            asrModel.isNotBlank() &&
-            isChatConfigured
+            asrModel.isNotBlank()
+
+    val isConfigured: Boolean
+        get() = isAsrConfigured && isBaiduTranslateConfigured
 }

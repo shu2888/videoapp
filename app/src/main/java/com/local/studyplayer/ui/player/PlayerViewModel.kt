@@ -30,6 +30,7 @@ import com.local.studyplayer.data.model.SubtitleDisplayMode
 import com.local.studyplayer.data.model.VideoItem
 import com.local.studyplayer.data.subtitle.AiSubtitleCache
 import com.local.studyplayer.data.subtitle.AiSubtitleGenerator
+import com.local.studyplayer.data.subtitle.BaiduTranslateClient
 import com.local.studyplayer.data.subtitle.SubtitleParser
 import com.local.studyplayer.service.BackgroundPlaybackBridge
 import com.local.studyplayer.service.BackgroundPlaybackService
@@ -82,18 +83,18 @@ data class PlayerUiState(
     val subtitleOffsetMs: Long = 0L,
     val bookmarkedCueIndices: Set<Int> = emptySet(),
 
-    // AI Speech-to-Subtitle state
+    // AI Speech-to-Subtitle & Baidu Translate state
     val aiApiConfig: AiApiConfig = AiApiConfig(),
     val isGeneratingAiSubtitles: Boolean = false,
     val aiGenerationStatus: String = "",
 
-    // Manual word/sentence translation panel state
+    // Manual word/sentence translation panel state (Baidu Translate API)
     val manualTranslateInput: String = "",
-    val manualTranslateDirection: AiSubtitleGenerator.TranslationDirection = AiSubtitleGenerator.TranslationDirection.AUTO,
+    val manualTranslateDirection: BaiduTranslateClient.TranslationDirection = BaiduTranslateClient.TranslationDirection.AUTO,
     val isManualTranslating: Boolean = false,
-    val manualTranslationResult: AiSubtitleGenerator.ManualTranslationResult? = null,
+    val manualTranslationResult: BaiduTranslateClient.ManualTranslationResult? = null,
     val manualTranslateError: String? = null,
-    val recentTranslations: List<AiSubtitleGenerator.ManualTranslationResult> = emptyList(),
+    val recentTranslations: List<BaiduTranslateClient.ManualTranslationResult> = emptyList(),
 
     // Study modes
     val activePanel: ActiveStudyPanel = ActiveStudyPanel.NONE,
@@ -953,13 +954,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(activePanel = next) }
     }
 
-    // --- Manual Word/Sentence Translation controls ---
+    // --- Manual Word/Sentence Translation controls (Baidu Translate API) ---
+
+    fun saveBaiduTranslateCredentials(appId: String, secretKey: String) {
+        val updated = _uiState.value.aiApiConfig.copy(
+            baiduAppId = appId.trim(),
+            baiduSecretKey = secretKey.trim()
+        )
+        prefs.saveAiApiConfig(updated)
+        _uiState.update {
+            it.copy(
+                aiApiConfig = updated,
+                manualTranslateError = null
+            )
+        }
+        showMessage("百度翻译密钥已保存到本地")
+    }
 
     fun updateManualTranslateInput(text: String) {
         _uiState.update { it.copy(manualTranslateInput = text, manualTranslateError = null) }
     }
 
-    fun setManualTranslateDirection(direction: AiSubtitleGenerator.TranslationDirection) {
+    fun setManualTranslateDirection(direction: BaiduTranslateClient.TranslationDirection) {
         _uiState.update { it.copy(manualTranslateDirection = direction, manualTranslateError = null) }
     }
 
@@ -992,7 +1008,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun selectRecentTranslation(item: AiSubtitleGenerator.ManualTranslationResult) {
+    fun selectRecentTranslation(item: BaiduTranslateClient.ManualTranslationResult) {
         manualTranslateJob?.cancel()
         manualTranslateJob = null
         _uiState.update {
@@ -1014,8 +1030,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val config = state.aiApiConfig
-        if (!config.isChatConfigured) {
-            _uiState.update { it.copy(manualTranslateError = "请先配置 AI 接口地址、API Key 和对话模型") }
+        if (!config.isBaiduTranslateConfigured) {
+            _uiState.update { it.copy(manualTranslateError = "请先填写并保存百度翻译 APP ID 和密钥") }
             return
         }
 
@@ -1030,7 +1046,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         manualTranslateJob = viewModelScope.launch {
             try {
-                val result = AiSubtitleGenerator.translateManualText(
+                val result = BaiduTranslateClient.translateManualText(
                     text = input,
                     direction = direction,
                     config = config
@@ -1052,7 +1068,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update {
                     it.copy(
                         isManualTranslating = false,
-                        manualTranslateError = e.message ?: "翻译失败，请检查网络或接口配置"
+                        manualTranslateError = e.message ?: "百度翻译失败，请检查网络或密钥配置"
                     )
                 }
             }

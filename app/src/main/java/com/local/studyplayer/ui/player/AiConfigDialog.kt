@@ -12,17 +12,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,7 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -53,22 +50,18 @@ fun AiConfigDialog(
     var asrBaseUrl by remember { mutableStateOf(initialConfig.asrBaseUrl) }
     var asrApiKey by remember { mutableStateOf(initialConfig.asrApiKey) }
     var asrModel by remember { mutableStateOf(initialConfig.asrModel) }
-    var useSameEndpoint by remember { mutableStateOf(initialConfig.useSameEndpointForTranslation) }
-    var chatBaseUrl by remember { mutableStateOf(initialConfig.chatBaseUrl) }
-    var chatApiKey by remember { mutableStateOf(initialConfig.chatApiKey) }
-    var chatModel by remember { mutableStateOf(initialConfig.chatModel) }
     var sourceLanguage by remember { mutableStateOf(initialConfig.sourceLanguage) }
+    var baiduAppId by remember { mutableStateOf(initialConfig.baiduAppId) }
+    var baiduSecretKey by remember { mutableStateOf(initialConfig.baiduSecretKey) }
     var showKeys by remember { mutableStateOf(false) }
 
     fun buildConfig(): AiApiConfig = AiApiConfig(
         asrBaseUrl = asrBaseUrl.trim().trimEnd('/'),
         asrApiKey = asrApiKey.trim(),
         asrModel = asrModel.trim(),
-        useSameEndpointForTranslation = useSameEndpoint,
-        chatBaseUrl = if (useSameEndpoint) asrBaseUrl.trim().trimEnd('/') else chatBaseUrl.trim().trimEnd('/'),
-        chatApiKey = if (useSameEndpoint) asrApiKey.trim() else chatApiKey.trim(),
-        chatModel = chatModel.trim(),
-        sourceLanguage = sourceLanguage
+        sourceLanguage = sourceLanguage,
+        baiduAppId = baiduAppId.trim(),
+        baiduSecretKey = baiduSecretKey.trim()
     )
 
     val languageOptions = listOf(
@@ -85,7 +78,7 @@ fun AiConfigDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .heightIn(max = 640.dp)
+                .heightIn(max = 650.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(AppColors.Surface)
                 .border(1.dp, AppColors.Divider, RoundedCornerShape(18.dp))
@@ -94,58 +87,44 @@ fun AiConfigDialog(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "配置 OpenAI 兼容 AI 接口",
+                text = "语音识别与百度翻译配置",
                 color = AppColors.TextPrimary,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "用于本地视频语音识别 + 自动翻译中文并匹配双语字幕（Key 仅保存在手机本地，生成后永久缓存离线复用）。",
+                text = "视频语音转文字使用下方 ASR 接口，中英文翻译统一使用百度翻译开放平台（密钥仅保存在手机本地）。",
                 color = AppColors.TextTertiary,
                 fontSize = 12.sp,
                 lineHeight = 17.sp
             )
 
-            // Quick provider templates (fills URL + recommended models; user just pastes Key)
+            // Section 1: Baidu Translate API (used for both manual translation and subtitle translation)
             Text(
-                text = "填入常用服务商地址与默认模型",
-                color = AppColors.TextSecondary,
-                fontSize = 12.sp
+                text = "一、百度翻译接口（词句翻译 & 字幕翻译）",
+                color = AppColors.Accent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TemplateChip("Groq", Modifier.weight(1f)) {
-                    asrBaseUrl = "https://api.groq.com/openai/v1"
-                    asrModel = "whisper-large-v3-turbo"
-                    chatModel = "llama-3.3-70b-versatile"
-                }
-                TemplateChip("硅基流动", Modifier.weight(1f)) {
-                    asrBaseUrl = "https://api.siliconflow.cn/v1"
-                    asrModel = "FunAudioLLM/SenseVoiceSmall"
-                    chatModel = "Qwen/Qwen2.5-7B-Instruct"
-                }
-                TemplateChip("OpenAI", Modifier.weight(1f)) {
-                    asrBaseUrl = "https://api.openai.com/v1"
-                    asrModel = "whisper-1"
-                    chatModel = "gpt-4o-mini"
-                }
-            }
-
-            ConfigField(
-                label = "接口地址 (Base URL)",
-                value = asrBaseUrl,
-                placeholder = "https://api.openai.com/v1",
-                onValueChange = { asrBaseUrl = it }
+            Text(
+                text = "在 fanyi-api.baidu.com 开通「通用文本翻译」（个人实名认证每月 100 万字符免费）",
+                color = AppColors.TextTertiary,
+                fontSize = 11.sp
             )
 
             ConfigField(
-                label = "API Key",
-                value = asrApiKey,
-                placeholder = "sk-... 或 gsk_...",
+                label = "百度翻译 APP ID",
+                value = baiduAppId,
+                placeholder = "例如：20261228001234567",
+                onValueChange = { baiduAppId = it }
+            )
+
+            ConfigField(
+                label = "百度翻译密钥 (Secret Key)",
+                value = baiduSecretKey,
+                placeholder = "填入百度翻译控制台的密钥",
                 isSecret = !showKeys,
-                onValueChange = { asrApiKey = it }
+                onValueChange = { baiduSecretKey = it }
             )
 
             Row(
@@ -163,10 +142,53 @@ fun AiConfigDialog(
                 )
             }
 
+            HorizontalDivider(color = AppColors.Divider, thickness = 0.8.dp)
+
+            // Section 2: Speech Recognition (ASR) for video speech-to-subtitle
+            Text(
+                text = "二、视频语音识别接口（仅 AI 识别视频字幕时需要）",
+                color = AppColors.TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                TemplateChip("硅基流动", Modifier.weight(1f)) {
+                    asrBaseUrl = "https://api.siliconflow.cn/v1"
+                    asrModel = "FunAudioLLM/SenseVoiceSmall"
+                }
+                TemplateChip("Groq", Modifier.weight(1f)) {
+                    asrBaseUrl = "https://api.groq.com/openai/v1"
+                    asrModel = "whisper-large-v3-turbo"
+                }
+                TemplateChip("OpenAI", Modifier.weight(1f)) {
+                    asrBaseUrl = "https://api.openai.com/v1"
+                    asrModel = "whisper-1"
+                }
+            }
+
+            ConfigField(
+                label = "语音识别接口地址 (ASR Base URL)",
+                value = asrBaseUrl,
+                placeholder = "https://api.siliconflow.cn/v1",
+                onValueChange = { asrBaseUrl = it }
+            )
+
+            ConfigField(
+                label = "语音识别 API Key",
+                value = asrApiKey,
+                placeholder = "sk-... / pk-... / gsk_...",
+                isSecret = !showKeys,
+                onValueChange = { asrApiKey = it }
+            )
+
             ConfigField(
                 label = "语音识别模型 (ASR / Whisper)",
                 value = asrModel,
-                placeholder = "whisper-large-v3-turbo / whisper-1",
+                placeholder = "FunAudioLLM/SenseVoiceSmall / whisper-1",
                 onValueChange = { asrModel = it }
             )
 
@@ -204,61 +226,6 @@ fun AiConfigDialog(
                         )
                     }
                 }
-            }
-
-            ConfigField(
-                label = "中文翻译模型 (Chat Completions)",
-                value = chatModel,
-                placeholder = "gpt-4o-mini / deepseek-chat / llama-3.3-70b-versatile",
-                onValueChange = { chatModel = it }
-            )
-
-            // Optional separate endpoint for translation (e.g. Groq Whisper + DeepSeek Chat)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(AppColors.Background)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "翻译复用同一地址与 Key",
-                        color = AppColors.TextPrimary,
-                        fontSize = 13.sp
-                    )
-                    Text(
-                        text = "关闭后可单独配置翻译接口（如 Groq 识别 + DeepSeek 翻译）",
-                        color = AppColors.TextTertiary,
-                        fontSize = 11.sp
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Switch(
-                    checked = useSameEndpoint,
-                    onCheckedChange = { useSameEndpoint = it },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = AppColors.Background,
-                        checkedTrackColor = AppColors.Accent
-                    )
-                )
-            }
-
-            if (!useSameEndpoint) {
-                ConfigField(
-                    label = "翻译接口地址 (Chat Base URL)",
-                    value = chatBaseUrl,
-                    placeholder = "https://api.deepseek.com/v1",
-                    onValueChange = { chatBaseUrl = it }
-                )
-                ConfigField(
-                    label = "翻译 API Key",
-                    value = chatApiKey,
-                    placeholder = "sk-...",
-                    isSecret = !showKeys,
-                    onValueChange = { chatApiKey = it }
-                )
             }
 
             Spacer(modifier = Modifier.height(4.dp))

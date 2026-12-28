@@ -4,6 +4,7 @@ import com.local.studyplayer.data.model.AiApiConfig
 import com.local.studyplayer.data.model.SubtitleCue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -88,10 +89,6 @@ class AiSubtitleGeneratorTest {
             "https://api.groq.com/openai/v1/audio/transcriptions",
             AiSubtitleGenerator.normalizeEndpoint("https://api.groq.com/openai/v1", "audio/transcriptions")
         )
-        assertEquals(
-            "https://open.bigmodel.cn/api/paas/v4/chat/completions",
-            AiSubtitleGenerator.normalizeEndpoint("https://open.bigmodel.cn/api/paas/v4", "chat/completions")
-        )
     }
 
     @Test
@@ -115,18 +112,51 @@ class AiSubtitleGeneratorTest {
     }
 
     @Test
-    fun parseNumberedTranslations_handlesBracketsDotsAndColons() {
-        val llmOutput = """
-            [1] 打扰一下，你介意我坐这儿吗？
-            2. 其他车厢都满了。
-            3：没关系，请坐。
-        """.trimIndent()
+    fun baiduTranslate_computeSignMatchesOfficialBaiduVector() {
+        // Official Baidu Translate API documentation test vector
+        val sign = BaiduTranslateClient.computeSign(
+            appId = "2015063000000001",
+            query = "apple",
+            salt = "1435660288",
+            secretKey = "12345678"
+        )
+        assertEquals("f89f9594663708c1605f3d736d01d2d4", sign)
+    }
 
-        val parsed = AiSubtitleGenerator.parseNumberedTranslations(llmOutput, expectedCount = 3)
-        assertEquals(3, parsed.size)
-        assertEquals("打扰一下，你介意我坐这儿吗？", parsed[1])
-        assertEquals("其他车厢都满了。", parsed[2])
-        assertEquals("没关系，请坐。", parsed[3])
+    @Test
+    fun baiduTranslate_parsesMultiLineResultAndRateLimitRetry() {
+        val okJson = """
+            {
+              "from": "en",
+              "to": "zh",
+              "trans_result": [
+                {"src": "Do you mind?", "dst": "你介意吗？"},
+                {"src": "Not at all.", "dst": "一点也不介意。"}
+              ]
+            }
+        """.trimIndent()
+        val parsed = BaiduTranslateClient.parseResponseOrThrow(okJson)!!
+        assertEquals("en", parsed.fromLang)
+        assertEquals("zh", parsed.toLang)
+        assertEquals(2, parsed.pairs.size)
+        assertEquals("你介意吗？", parsed.pairs[0].second)
+        assertEquals("一点也不介意。", parsed.pairs[1].second)
+
+        val rateLimited = """{"error_code": "54003", "error_msg": "Invalid Access Limit"}"""
+        assertNull(BaiduTranslateClient.parseResponseOrThrow(rateLimited))
+    }
+
+    @Test
+    fun aiApiConfig_isBaiduTranslateConfiguredWorksIndependentlyOfAsr() {
+        val baiduOnly = AiApiConfig(
+            asrBaseUrl = "",
+            asrApiKey = "",
+            asrModel = "",
+            baiduAppId = "202612280001",
+            baiduSecretKey = "secret123"
+        )
+        assertTrue(baiduOnly.isBaiduTranslateConfigured)
+        assertFalse(baiduOnly.isConfigured)
     }
 
     @Test
@@ -145,35 +175,60 @@ class AiSubtitleGeneratorTest {
     }
 
     @Test
-    fun parseManualTranslationResponse_handlesJsonThinkTagsAndPlainFallback() {
-        val fencedWithThink = """
-            <think>analyzing word</think>
-            ```json
-            {"translation": "顽强的；坚持不懈的", "details": "adj. /təˈneɪʃəs/\n例句：She is tenacious in her pursuit of truth."}
-            ```
+    fun dictionaryParser_extractsPhoneticsPosAndBilingualExamples() {
+        val youdaoJson = """
+            {
+              "ec": {
+                "word": {
+                  "ukphone": "təˈneɪʃəs",
+                  "usphone": "təˈneɪʃəs",
+                  "ukspeech": "tenacious&type=1",
+                  "usspeech": "tenacious&type=2",
+                  "trs": [
+                    {"pos": "adj.", "tran": "顽强的，坚韧不拔的"}
+                  ],
+                  "wfs": [
+                    {"wf": {"name": "比较级", "value": "more tenacious"}}
+                  ]
+                }
+              },
+              "blng_sents_part": {
+                "sentence-pair": [
+                  {
+                    "sentence": "She's a tenacious woman. She never gives up.",
+                    "sentence-translation": "她是个坚毅的人，从不放弃。"
+                  }
+                ]
+              }
+            }
         """.trimIndent()
-        val (t1, d1) = AiSubtitleGenerator.parseManualTranslationResponse(fencedWithThink)
-        assertEquals("顽强的；坚持不懈的", t1)
-        assertTrue(d1.contains("təˈneɪʃəs"))
+        val extra = BaiduTranslateClient.parseYoudaoDictionaryJson(youdaoJson, "tenacious")!!
+        assertEquals("təˈneɪʃəs", extra.ukPhonetic)
+        assertEquals("təˈneɪʃəs", extra.usPhonetic)
+        assertTrue(extra.usAudioUrl.contains("dictvoice"))
+        assertEquals(1, extra.partsOfSpeech.size)
+        assertEquals("adj.", extra.partsOfSpeech[0].pos)
+        assertEquals("顽强的，坚韧不拔的", extra.partsOfSpeech[0].meaning)
+        assertEquals(1, extra.examples.size)
+        assertEquals("她是个坚毅的人，从不放弃。", extra.examples[0].translation)
 
-        val plain = "这很有道理。\nmake sense：有道理，讲得通"
-        val (t2, d2) = AiSubtitleGenerator.parseManualTranslationResponse(plain)
-        assertEquals("这很有道理。", t2)
-        assertEquals("make sense：有道理，讲得通", d2)
-    }
-
-    @Test
-    fun aiApiConfig_isChatConfiguredWorksWithoutAsr() {
-        val chatOnly = AiApiConfig(
-            asrBaseUrl = "",
-            asrApiKey = "",
-            asrModel = "",
-            useSameEndpointForTranslation = false,
-            chatBaseUrl = "https://maas-api.antdigital.com/v1",
-            chatApiKey = "sk-test",
-            chatModel = "deepseek-flash"
-        )
-        assertTrue(chatOnly.isChatConfigured)
-        assertFalse(chatOnly.isConfigured)
+        val freeDictJson = """
+            [{
+              "word": "run",
+              "phonetic": "/rʌn/",
+              "meanings": [
+                {
+                  "partOfSpeech": "verb",
+                  "definitions": [
+                    {"definition": "Move at a speed faster than a walk.", "example": "He can run very fast."}
+                  ]
+                }
+              ]
+            }]
+        """.trimIndent()
+        val fallback = BaiduTranslateClient.parseFreeDictionaryJson(freeDictJson)!!
+        assertEquals("rʌn", fallback.usPhonetic)
+        assertEquals("v.", fallback.partsOfSpeech[0].pos)
+        assertEquals("He can run very fast.", fallback.examples[0].original)
     }
 }
