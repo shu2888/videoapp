@@ -22,9 +22,7 @@ import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Fullscreen
-import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Remove
@@ -64,8 +62,6 @@ fun MoreSettingsSheet(
     onToggleBackgroundPlayback: (Boolean) -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
-    onExportSrt: () -> Unit,
-    onPickExternalSubtitle: () -> Unit,
     onSelectEmbeddedTrack: (EmbeddedSubtitleTrack?) -> Unit,
     onToggleFullscreen: () -> Unit,
     onOpenTranslate: () -> Unit,
@@ -414,50 +410,9 @@ fun MoreSettingsSheet(
                 )
             }
 
-            HorizontalDivider(color = AppColors.Divider)
-
-            // External Subtitle File Picker & Export / Fullscreen
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ActionCardButton(
-                    icon = Icons.Outlined.FileOpen,
-                    title = "手动选择字幕",
-                    subtitle = ".srt / .vtt / .ass",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        onDismiss()
-                        onPickExternalSubtitle()
-                    }
-                )
-                if (uiState.hasExternalSubtitles) {
-                    ActionCardButton(
-                        icon = Icons.Outlined.SaveAlt,
-                        title = "导出 .srt 字幕",
-                        subtitle = "保存当前 ${uiState.externalCues.size} 句",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onDismiss()
-                            onExportSrt()
-                        }
-                    )
-                } else {
-                    ActionCardButton(
-                        icon = Icons.Outlined.Fullscreen,
-                        title = "横屏全屏播放",
-                        subtitle = "沉浸大屏观影",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onDismiss()
-                            onToggleFullscreen()
-                        }
-                    )
-                }
-            }
-
             // 5. Embedded Subtitle Tracks (if video container includes any)
             if (uiState.embeddedTracks.isNotEmpty()) {
+                HorizontalDivider(color = AppColors.Divider)
                 SectionBlock(title = "视频内嵌字幕轨道") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         uiState.embeddedTracks.forEach { track ->

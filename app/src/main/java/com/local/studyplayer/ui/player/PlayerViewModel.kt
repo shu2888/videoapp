@@ -95,11 +95,6 @@ data class PlayerUiState(
     val abLoopStartMs: Long? = null,
     val abLoopEndMs: Long? = null,
 
-    // Tapped word highlight in scrolling transcript
-    val selectedWordCueIndex: Int = -1,
-    val selectedWordTokenIndex: Int = -1,
-    val selectedWordText: String = "",
-
     // Shadowing state
     val isRecording: Boolean = false,
     val recordingElapsedMs: Long = 0L,
@@ -316,9 +311,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 isSingleSentenceLoop = false,
                 abLoopStartMs = null,
                 abLoopEndMs = null,
-                selectedWordCueIndex = -1,
-                selectedWordTokenIndex = -1,
-                selectedWordText = "",
                 hasShadowingRecording = shadowingRecorder.hasRecording
             )
         }
@@ -340,30 +332,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     val label = if (attachment.secondaryName != null) "双外挂字幕" else attachment.primaryName
                     _uiState.update { it.copy(externalCues = cues, subtitleSourceLabel = label) }
                 }
-            }
-        }
-    }
-
-    fun exportCurrentSubtitlesToUri(targetUri: Uri) {
-        val cues = _uiState.value.externalCues
-        if (cues.isEmpty()) {
-            showMessage("当前没有可导出的字幕")
-            return
-        }
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val srt = SubtitleParser.toSrtString(cues)
-                    app.contentResolver.openOutputStream(targetUri)?.use { os ->
-                        os.write(srt.toByteArray(StandardCharsets.UTF_8))
-                        os.flush()
-                    } ?: error("无法打开写入目标文件")
-                }
-            }
-            if (result.isSuccess) {
-                showMessage("字幕已导出为 .srt（共 ${cues.size} 句）")
-            } else {
-                showMessage("导出失败：${result.exceptionOrNull()?.localizedMessage ?: "未知错误"}")
             }
         }
     }
@@ -709,35 +677,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val next = !_uiState.value.autoScrollTranscript
         _uiState.update { it.copy(autoScrollTranscript = next) }
         showMessage(if (next) "已开启字幕自动跟随" else "已暂停字幕自动跟随")
-    }
-
-    fun selectWordAndTranslate(cueIndex: Int, tokenIndex: Int, rawToken: String) {
-        val cleaned = cleanWordForLookup(rawToken)
-        if (cleaned.isBlank()) return
-        _uiState.update {
-            it.copy(
-                selectedWordCueIndex = cueIndex,
-                selectedWordTokenIndex = tokenIndex,
-                selectedWordText = cleaned,
-                manualTranslateInput = cleaned,
-                manualTranslateError = null
-            )
-        }
-        if (_uiState.value.aiApiConfig.isBaiduTranslateConfigured) {
-            submitManualTranslation()
-        }
-    }
-
-    fun clearSelectedWord() {
-        if (_uiState.value.selectedWordCueIndex != -1) {
-            _uiState.update {
-                it.copy(
-                    selectedWordCueIndex = -1,
-                    selectedWordTokenIndex = -1,
-                    selectedWordText = ""
-                )
-            }
-        }
     }
 
     fun setWordFollowEnabled(enabled: Boolean) {
@@ -1165,21 +1104,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
 
-                val shouldClearStaleManualWord = exoPlayer.isPlaying &&
-                    state.selectedWordCueIndex >= 0 &&
-                    activeIdx >= 0 &&
-                    activeIdx != state.selectedWordCueIndex
-
                 _uiState.update { current ->
                     current.copy(
                         currentPositionMs = pos,
                         durationMs = dur ?: current.durationMs,
                         activeCueIndex = activeIdx,
                         lastValidCueIndex = if (activeIdx >= 0) activeIdx else current.lastValidCueIndex,
-                        activeWordIndex = activeWordIdx,
-                        selectedWordCueIndex = if (shouldClearStaleManualWord) -1 else current.selectedWordCueIndex,
-                        selectedWordTokenIndex = if (shouldClearStaleManualWord) -1 else current.selectedWordTokenIndex,
-                        selectedWordText = if (shouldClearStaleManualWord) "" else current.selectedWordText
+                        activeWordIndex = activeWordIdx
                     )
                 }
             }

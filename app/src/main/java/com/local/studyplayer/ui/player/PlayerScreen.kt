@@ -114,14 +114,6 @@ fun PlayerScreen(
         }
     }
 
-    val exportSrtLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/x-subrip")
-    ) { uri ->
-        if (uri != null) {
-            viewModel.exportCurrentSubtitlesToUri(uri)
-        }
-    }
-
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -322,10 +314,7 @@ fun PlayerScreen(
             onSelectRecent = viewModel::selectRecentTranslation,
             onSaveBaiduCredentials = viewModel::saveBaiduTranslateCredentials,
             onCopyResult = { viewModel.showMessage("已复制译文") },
-            onDismiss = {
-                showTranslateSheet = false
-                viewModel.clearSelectedWord()
-            }
+            onDismiss = { showTranslateSheet = false }
         )
     }
 
@@ -339,11 +328,6 @@ fun PlayerScreen(
             onToggleBackgroundPlayback = viewModel::setBackgroundPlaybackEnabled,
             onAdjustOffset = viewModel::adjustSubtitleOffset,
             onResetOffset = viewModel::resetSubtitleOffset,
-            onExportSrt = {
-                val baseName = uiState.video?.title?.ifBlank { "subtitle" } ?: "subtitle"
-                exportSrtLauncher.launch("$baseName.srt")
-            },
-            onPickExternalSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
             onSelectEmbeddedTrack = viewModel::selectEmbeddedTrack,
             onToggleFullscreen = { isFullscreen = true },
             onOpenTranslate = { showTranslateSheet = true },

@@ -93,4 +93,17 @@ class WordTimingEngineTest {
         assertEquals(0, WordTimingEngine.findActiveWordIndex(timings, 5050L))
         assertEquals(3, WordTimingEngine.findActiveWordIndex(timings, 6950L))
     }
+
+    @Test
+    fun findWordCharRanges_matchesTokenizeWordsExactly() {
+        val text = "Yes, I am meeting my sister for dinner."
+        val tokens = WordTimingEngine.tokenizeWords(text)
+        val ranges = WordTimingEngine.findWordCharRanges(text)
+
+        assertEquals(tokens.size, ranges.size)
+        ranges.forEachIndexed { idx, range ->
+            assertEquals(tokens[idx], text.substring(range))
+        }
+        assertEquals("meeting", text.substring(ranges[3]))
+    }
 }

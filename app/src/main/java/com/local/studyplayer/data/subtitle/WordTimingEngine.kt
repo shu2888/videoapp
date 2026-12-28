@@ -33,6 +33,24 @@ object WordTimingEngine {
     }
 
     /**
+     * Returns exact inclusive character index ranges (`start..last`) for each whitespace-delimited
+     * token in [text], matching [tokenizeWords] 1-to-1 for bounding-box rendering in a single Text.
+     */
+    fun findWordCharRanges(text: String): List<IntRange> {
+        val ranges = mutableListOf<IntRange>()
+        var i = 0
+        val len = text.length
+        while (i < len) {
+            while (i < len && text[i].isWhitespace()) i++
+            if (i >= len) break
+            val start = i
+            while (i < len && !text[i].isWhitespace()) i++
+            ranges.add(start until i)
+        }
+        return ranges
+    }
+
+    /**
      * Parses WebVTT inline word timestamps like:
      * `Yes, <00:00:01.200><c>I</c> <00:00:01.420><c>am</c> <00:00:01.700><c>meeting</c>`
      * Returns empty list if no inline timestamps are present.

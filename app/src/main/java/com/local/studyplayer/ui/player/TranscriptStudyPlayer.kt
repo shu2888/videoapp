@@ -15,8 +15,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +32,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -71,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -81,6 +81,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,6 +92,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.local.studyplayer.data.model.SubtitleCue
 import com.local.studyplayer.data.model.SubtitleDisplayMode
+import com.local.studyplayer.data.subtitle.WordTimingEngine
 import com.local.studyplayer.ui.common.FormatUtils
 import com.local.studyplayer.ui.theme.AppColors
 import kotlin.math.PI
@@ -319,16 +321,11 @@ internal fun TranscriptStudyPortraitLayout(
                     displayPrimary = displayPrimary,
                     displaySecondary = displaySecondary,
                     onCueClick = { cue, isActive ->
-                        viewModel.clearSelectedWord()
                         if (isActive) {
                             viewModel.restartCurrentSentenceOrVideo()
                         } else {
                             viewModel.seekToCue(cue, autoPlay = true)
                         }
-                    },
-                    onWordClick = { cueIndex, tokenIndex, rawToken ->
-                        viewModel.selectWordAndTranslate(cueIndex, tokenIndex, rawToken)
-                        onOpenTranslate()
                     },
                     onPickSubtitle = onPickSubtitle,
                     onRestoreSubtitles = viewModel::toggleSubtitlesVisible
@@ -448,7 +445,6 @@ private fun SyncedTranscriptStage(
     displayPrimary: String,
     displaySecondary: String,
     onCueClick: (SubtitleCue, Boolean) -> Unit,
-    onWordClick: (cueIndex: Int, tokenIndex: Int, rawToken: String) -> Unit,
     onPickSubtitle: () -> Unit,
     onRestoreSubtitles: () -> Unit
 ) {
@@ -506,29 +502,19 @@ private fun SyncedTranscriptStage(
                         key = { it.index }
                     ) { cue ->
                         val isActive = cue.index == activeIdx
-                        val manualToken = if (uiState.selectedWordCueIndex == cue.index) {
-                            uiState.selectedWordTokenIndex
-                        } else {
-                            -1
-                        }
                         val spokenToken = if (isActive && uiState.activeCueIndex == cue.index && uiState.wordFollowEnabled) {
                             uiState.activeWordIndex
                         } else {
                             -1
                         }
-                        // Manual lookup takes priority while viewing translation; otherwise live spoken word box tracks audio
-                        val highlightedTokenIndex = if (manualToken >= 0) manualToken else spokenToken
 
                         TranscriptCueCard(
                             cue = cue,
                             isActive = isActive,
                             palette = palette,
                             mode = uiState.subtitleDisplayMode,
-                            highlightedTokenIndex = highlightedTokenIndex,
-                            onCardClick = { onCueClick(cue, isActive) },
-                            onWordClick = { tokenIdx, token ->
-                                onWordClick(cue.index, tokenIdx, token)
-                            }
+                            highlightedTokenIndex = spokenToken,
+                            onCardClick = { onCueClick(cue, isActive) }
                         )
                     }
                 }
@@ -552,15 +538,8 @@ private fun SyncedTranscriptStage(
                         isActive = true,
                         palette = palette,
                         mode = uiState.subtitleDisplayMode,
-                        highlightedTokenIndex = if (uiState.selectedWordCueIndex == 0) {
-                            uiState.selectedWordTokenIndex
-                        } else {
-                            -1
-                        },
-                        onCardClick = { onCueClick(liveCue, true) },
-                        onWordClick = { tokenIdx, token ->
-                            onWordClick(0, tokenIdx, token)
-                        }
+                        highlightedTokenIndex = -1,
+                        onCardClick = { onCueClick(liveCue, true) }
                     )
                 }
             }
@@ -621,7 +600,6 @@ private fun SyncedTranscriptStage(
     }
 }
 
-@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TranscriptCueCard(
     cue: SubtitleCue,
@@ -629,8 +607,7 @@ private fun TranscriptCueCard(
     palette: TranscriptPalette,
     mode: SubtitleDisplayMode,
     highlightedTokenIndex: Int,
-    onCardClick: () -> Unit,
-    onWordClick: (tokenIndex: Int, rawToken: String) -> Unit
+    onCardClick: () -> Unit
 ) {
     val showPrimary = when (mode) {
         SubtitleDisplayMode.BILINGUAL -> cue.primaryText.isNotBlank()
@@ -649,81 +626,96 @@ private fun TranscriptCueCard(
     val primaryColor = if (isActive) palette.primaryText else palette.inactiveText
     val secondaryColor = if (isActive) palette.secondaryText else palette.inactiveSecondaryText
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(cardBg)
             .clickable(onClick = onCardClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
-        if (showPrimary) {
-            val tokens = remember(cue.primaryText) { tokenizeSubtitleWords(cue.primaryText) }
-            if (tokens.size > 1) {
-                // Every token keeps identical fixed padding + 1.4dp border width so the live green box
-                // moves smoothly from word to word with ZERO layout shift or reflow jitter.
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(0.5.dp),
-                    verticalArrangement = Arrangement.spacedBy(1.5.dp)
-                ) {
-                    tokens.forEachIndexed { tokenIdx, token ->
-                        val isHighlighted = tokenIdx == highlightedTokenIndex
-                        val borderColor = if (isHighlighted) palette.wordBorderGreen else Color.Transparent
-                        val fillColor = if (isHighlighted) palette.wordHighlightFill else Color.Transparent
-
-                        Text(
-                            text = token,
-                            color = primaryColor,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 19.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .border(
-                                    width = 1.4.dp,
-                                    color = borderColor,
-                                    shape = RoundedCornerShape(5.dp)
-                                )
-                                .background(fillColor)
-                                .clickable { onWordClick(tokenIdx, token) }
-                                .padding(horizontal = 2.5.dp, vertical = 1.dp)
-                        )
+        SelectionContainer {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (showPrimary) {
+                    val wordRanges = remember(cue.primaryText) {
+                        WordTimingEngine.findWordCharRanges(cue.primaryText)
                     }
-                }
-            } else {
-                val singleHighlighted = highlightedTokenIndex == 0
-                Text(
-                    text = cue.primaryText,
-                    color = primaryColor,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 19.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .border(
-                            width = 1.4.dp,
-                            color = if (singleHighlighted) palette.wordBorderGreen else Color.Transparent,
-                            shape = RoundedCornerShape(5.dp)
-                        )
-                        .background(if (singleHighlighted) palette.wordHighlightFill else Color.Transparent)
-                        .clickable { onWordClick(0, cue.primaryText) }
-                        .padding(horizontal = 2.5.dp, vertical = 1.dp)
-                )
-            }
-        }
+                    val activeRange = wordRanges.getOrNull(highlightedTokenIndex)
+                    var textLayoutResult by remember(cue.primaryText) {
+                        mutableStateOf<TextLayoutResult?>(null)
+                    }
 
-        if (showSecondary) {
-            Text(
-                text = cue.secondaryText,
-                color = secondaryColor,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Normal,
-                lineHeight = 17.sp,
-                modifier = Modifier.padding(horizontal = 2.5.dp)
-            )
+                    Text(
+                        text = cue.primaryText,
+                        color = primaryColor,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 21.sp,
+                        onTextLayout = { textLayoutResult = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                val layout = textLayoutResult ?: return@drawBehind
+                                val range = activeRange ?: return@drawBehind
+                                if (range.first < 0 || range.last >= cue.primaryText.length) return@drawBehind
+
+                                val firstLine = layout.getLineForOffset(range.first)
+                                val lastLine = layout.getLineForOffset(range.last)
+                                val padX = 2.5.dp.toPx()
+                                val padY = 1.dp.toPx()
+                                val corner = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                                val stroke = Stroke(width = 1.4.dp.toPx())
+
+                                for (line in firstLine..lastLine) {
+                                    val segStart = if (line == firstLine) range.first else layout.getLineStart(line)
+                                    val segEnd = if (line == lastLine) {
+                                        range.last
+                                    } else {
+                                        (layout.getLineEnd(line, visibleEnd = true) - 1).coerceAtLeast(segStart)
+                                    }
+                                    val leftBox = layout.getBoundingBox(segStart)
+                                    val rightBox = layout.getBoundingBox(segEnd)
+                                    val rectLeft = minOf(leftBox.left, rightBox.left) - padX
+                                    val rectRight = maxOf(leftBox.right, rightBox.right) + padX
+                                    val rectTop = minOf(leftBox.top, rightBox.top) - padY
+                                    val rectBottom = maxOf(leftBox.bottom, rightBox.bottom) + padY
+                                    val rectSize = Size(
+                                        (rectRight - rectLeft).coerceAtLeast(1f),
+                                        (rectBottom - rectTop).coerceAtLeast(1f)
+                                    )
+                                    drawRoundRect(
+                                        color = palette.wordHighlightFill,
+                                        topLeft = Offset(rectLeft, rectTop),
+                                        size = rectSize,
+                                        cornerRadius = corner
+                                    )
+                                    drawRoundRect(
+                                        color = palette.wordBorderGreen,
+                                        topLeft = Offset(rectLeft, rectTop),
+                                        size = rectSize,
+                                        cornerRadius = corner,
+                                        style = stroke
+                                    )
+                                }
+                            }
+                    )
+                }
+
+                if (showSecondary) {
+                    Text(
+                        text = cue.secondaryText,
+                        color = secondaryColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         }
     }
 }
