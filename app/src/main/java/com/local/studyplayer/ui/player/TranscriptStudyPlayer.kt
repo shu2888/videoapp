@@ -36,9 +36,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.LightMode
@@ -50,7 +48,6 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -171,7 +168,6 @@ internal fun TranscriptStudyPortraitLayout(
     showOverlay: Boolean,
     onToggleOverlay: () -> Unit,
     onBack: () -> Unit,
-    onOpenTranscript: () -> Unit,
     onOpenMore: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onPickSubtitle: () -> Unit,
@@ -324,27 +320,7 @@ internal fun TranscriptStudyPortraitLayout(
                 )
             }
 
-            // 4. Optional Inline Study Panels (Sentence Study / Shadowing)
-            AnimatedVisibility(visible = uiState.activePanel == ActiveStudyPanel.SENTENCE_STUDY) {
-                val activeCueIdx = uiState.focusCueForStudy?.index ?: -1
-                val isBookmarked = activeCueIdx in uiState.bookmarkedCueIndices
-                ThemedSentenceStudyStrip(
-                    uiState = uiState,
-                    palette = palette,
-                    isBookmarked = isBookmarked,
-                    onPrevSentence = viewModel::previousSentence,
-                    onReplaySentence = viewModel::restartCurrentSentenceOrVideo,
-                    onToggleBookmark = {
-                        if (activeCueIdx >= 0) viewModel.toggleCueBookmark(activeCueIdx)
-                    },
-                    onOpenTranscript = onOpenTranscript,
-                    onToggleAutoPause = viewModel::toggleAutoPauseAfterSentence,
-                    onToggleAutoScroll = viewModel::toggleAutoScrollTranscript,
-                    onToggleWordFollow = { viewModel.setWordFollowEnabled(!uiState.wordFollowEnabled) },
-                    onClose = { viewModel.toggleStudyPanel(ActiveStudyPanel.NONE) }
-                )
-            }
-
+            // 4. Optional Inline Study Panel (Shadowing)
             AnimatedVisibility(visible = uiState.activePanel == ActiveStudyPanel.SHADOWING) {
                 ThemedShadowingStrip(
                     uiState = uiState,
@@ -362,7 +338,6 @@ internal fun TranscriptStudyPortraitLayout(
                 uiState = uiState,
                 palette = palette,
                 onAbLoopTap = viewModel::handleAbLoopTap,
-                onToggleSentenceStudy = { viewModel.toggleStudyPanel(ActiveStudyPanel.SENTENCE_STUDY) },
                 onToggleSubtitlesVisible = viewModel::toggleSubtitlesVisible,
                 onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode,
                 onOpenMore = onOpenMore,
@@ -717,7 +692,6 @@ private fun ThemedBottomStudyDock(
     uiState: PlayerUiState,
     palette: TranscriptPalette,
     onAbLoopTap: () -> Unit,
-    onToggleSentenceStudy: () -> Unit,
     onToggleSubtitlesVisible: () -> Unit,
     onCycleSubtitleMode: () -> Unit,
     onOpenMore: () -> Unit,
@@ -741,11 +715,11 @@ private fun ThemedBottomStudyDock(
             .background(palette.canvasBg)
             .padding(top = 6.dp, bottom = 10.dp)
     ) {
-        // Row 1: Streamlined 5-Icon Quick Study Toolbar
+        // Row 1: Streamlined 4-Icon Quick Study Toolbar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 22.dp, vertical = 4.dp),
+                .padding(horizontal = 26.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -753,15 +727,6 @@ private fun ThemedBottomStudyDock(
                 AbLoopToolbarIcon(
                     hasA = uiState.abLoopStartMs != null,
                     hasB = uiState.abLoopEndMs != null,
-                    palette = palette
-                )
-            }
-
-            ToolbarIconSlot(onClick = onToggleSentenceStudy) {
-                TranscriptFollowToolbarIcon(
-                    active = uiState.autoScrollTranscript ||
-                        uiState.activePanel == ActiveStudyPanel.SENTENCE_STUDY ||
-                        uiState.autoPauseAfterSentence,
                     palette = palette
                 )
             }
@@ -1014,32 +979,6 @@ private fun AbLoopToolbarIcon(hasA: Boolean, hasB: Boolean, palette: TranscriptP
 }
 
 @Composable
-private fun TranscriptFollowToolbarIcon(active: Boolean, palette: TranscriptPalette) {
-    val tint = if (active) palette.primaryGreen else palette.iconInactive
-    Canvas(modifier = Modifier.size(22.dp)) {
-        val sw = 1.8.dp.toPx()
-        val inset = 2.dp.toPx()
-        val w = size.width - inset * 2
-        val h = size.height - inset * 2
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset(inset, inset + 1.dp.toPx()),
-            size = Size(w, h - 2.dp.toPx()),
-            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-            style = Stroke(width = sw)
-        )
-        val lineLeft = inset + 4.dp.toPx()
-        val lineRight = size.width - inset - 4.dp.toPx()
-        val y1 = size.height * 0.36f
-        val y2 = size.height * 0.52f
-        val y3 = size.height * 0.68f
-        drawLine(tint, Offset(lineLeft, y1), Offset(lineRight, y1), strokeWidth = sw, cap = StrokeCap.Round)
-        drawLine(tint, Offset(lineLeft, y2), Offset(lineRight, y2), strokeWidth = sw, cap = StrokeCap.Round)
-        drawLine(tint, Offset(lineLeft, y3), Offset(lineRight - 3.dp.toPx(), y3), strokeWidth = sw, cap = StrokeCap.Round)
-    }
-}
-
-@Composable
 private fun SubtitleMaskToolbarIcon(masked: Boolean, palette: TranscriptPalette) {
     val tint = if (masked) palette.primaryGreen else palette.iconInactive
     Canvas(modifier = Modifier.size(22.dp)) {
@@ -1282,117 +1221,6 @@ private fun GreenStudySlider(
 }
 
 @Composable
-private fun ThemedSentenceStudyStrip(
-    uiState: PlayerUiState,
-    palette: TranscriptPalette,
-    isBookmarked: Boolean,
-    onPrevSentence: () -> Unit,
-    onReplaySentence: () -> Unit,
-    onToggleBookmark: () -> Unit,
-    onOpenTranscript: () -> Unit,
-    onToggleAutoPause: () -> Unit,
-    onToggleAutoScroll: () -> Unit,
-    onToggleWordFollow: () -> Unit,
-    onClose: () -> Unit
-) {
-    val currentNum = (uiState.focusCueForStudy?.index ?: -1) + 1
-    val totalNum = uiState.externalCues.size
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.surfaceSoft)
-    ) {
-        HorizontalDivider(color = palette.divider, thickness = 0.8.dp)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (totalNum > 0) "第 $currentNum/$totalNum 句" else "精听模式",
-                    color = palette.secondaryText,
-                    fontSize = 12.sp,
-                    modifier = Modifier.weight(1f)
-                )
-                ThemedMiniTogglePill(
-                    label = "逐词绿框",
-                    active = uiState.wordFollowEnabled,
-                    palette = palette,
-                    onClick = onToggleWordFollow
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                ThemedMiniTogglePill(
-                    label = "句末暂停",
-                    active = uiState.autoPauseAfterSentence,
-                    palette = palette,
-                    onClick = onToggleAutoPause
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                ThemedMiniTogglePill(
-                    label = "跟随",
-                    active = uiState.autoScrollTranscript,
-                    palette = palette,
-                    onClick = onToggleAutoScroll
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                ThemedMiniTogglePill(
-                    label = "台词本",
-                    active = false,
-                    palette = palette,
-                    onClick = onOpenTranscript
-                )
-                Spacer(modifier = Modifier.width(2.dp))
-                IconButton(onClick = onClose, modifier = Modifier.size(26.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "收起",
-                        tint = palette.secondaryText,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ThemedStudyActionButton(
-                    icon = Icons.Rounded.SkipPrevious,
-                    label = "Prev",
-                    active = false,
-                    palette = palette,
-                    modifier = Modifier.weight(1f),
-                    onClick = onPrevSentence
-                )
-                ThemedStudyActionButton(
-                    icon = Icons.Rounded.Replay,
-                    label = "重播本句",
-                    active = false,
-                    palette = palette,
-                    modifier = Modifier.weight(1f),
-                    onClick = onReplaySentence
-                )
-                ThemedStudyActionButton(
-                    icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                    label = if (isBookmarked) "已收藏句" else "收藏本句",
-                    active = isBookmarked,
-                    palette = palette,
-                    modifier = Modifier.weight(1f),
-                    onClick = onToggleBookmark
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun ThemedShadowingStrip(
     uiState: PlayerUiState,
     palette: TranscriptPalette,
@@ -1492,31 +1320,6 @@ private fun ThemedShadowingStrip(
             }
         }
     }
-}
-
-@Composable
-private fun ThemedMiniTogglePill(
-    label: String,
-    active: Boolean,
-    palette: TranscriptPalette,
-    onClick: () -> Unit
-) {
-    Text(
-        text = label,
-        color = if (active) palette.primaryGreen else palette.secondaryText,
-        fontSize = 11.sp,
-        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (active) palette.activeCueBg else palette.chipBg)
-            .border(
-                width = 1.dp,
-                color = if (active) palette.primaryGreen.copy(alpha = 0.55f) else palette.divider,
-                shape = RoundedCornerShape(8.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 4.dp)
-    )
 }
 
 @Composable

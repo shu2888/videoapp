@@ -266,7 +266,6 @@ fun PlayerScreen(
                 viewModel.stopForExitPlayer()
                 onBack()
             },
-            onOpenTranscript = { showTranscriptSheet = true },
             onOpenMore = { showMoreSheet = true },
             onToggleFullscreen = { isFullscreen = true },
             onPickSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
