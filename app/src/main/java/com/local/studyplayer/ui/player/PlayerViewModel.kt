@@ -16,20 +16,16 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.local.studyplayer.StudyPlayerApp
 import com.local.studyplayer.data.media.ShadowingRecorder
-import com.local.studyplayer.data.model.AiApiConfig
 import com.local.studyplayer.data.model.EmbeddedSubtitleTrack
 import com.local.studyplayer.data.model.SubtitleCue
 import com.local.studyplayer.data.model.SubtitleDisplayMode
 import com.local.studyplayer.data.model.VideoItem
 import com.local.studyplayer.data.model.WordTiming
-import com.local.studyplayer.data.subtitle.BaiduTranslateClient
 import com.local.studyplayer.data.subtitle.SubtitleParser
 import com.local.studyplayer.data.subtitle.WordTimingEngine
 import com.local.studyplayer.service.BackgroundPlaybackBridge
 import com.local.studyplayer.service.BackgroundPlaybackService
 import com.local.studyplayer.ui.common.FormatUtils
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,8 +34,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.nio.charset.StandardCharsets
 
 enum class ActiveStudyPanel {
     NONE,
@@ -77,20 +71,8 @@ data class PlayerUiState(
     val subtitleOffsetMs: Long = 0L,
     val bookmarkedCueIndices: Set<Int> = emptySet(),
 
-    // Baidu Translate credentials (manual word/sentence lookup)
-    val aiApiConfig: AiApiConfig = AiApiConfig(),
-
-    // Manual word/sentence translation panel state (Baidu Translate API)
-    val manualTranslateInput: String = "",
-    val manualTranslateDirection: BaiduTranslateClient.TranslationDirection = BaiduTranslateClient.TranslationDirection.AUTO,
-    val isManualTranslating: Boolean = false,
-    val manualTranslationResult: BaiduTranslateClient.ManualTranslationResult? = null,
-    val manualTranslateError: String? = null,
-    val recentTranslations: List<BaiduTranslateClient.ManualTranslationResult> = emptyList(),
-
     // Study modes
     val activePanel: ActiveStudyPanel = ActiveStudyPanel.NONE,
-    val isSingleSentenceLoop: Boolean = false,
     val autoPauseAfterSentence: Boolean = false,
     val autoScrollTranscript: Boolean = true,
     val abLoopStartMs: Long? = null,
@@ -150,8 +132,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             screenBrightness = prefs.getScreenBrightness(),
             backgroundPlaybackEnabled = prefs.getBackgroundPlaybackEnabled(),
             wordFollowEnabled = prefs.getWordFollowEnabled(),
-            playerDarkTheme = prefs.getPlayerDarkTheme(),
-            aiApiConfig = prefs.getAiApiConfig()
+            playerDarkTheme = prefs.getPlayerDarkTheme()
         )
     )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -159,15 +140,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var tickerJob: Job? = null
     private var recordingTimerJob: Job? = null
     private var messageClearJob: Job? = null
-    private var manualTranslateJob: Job? = null
 
     // Lightweight 1-cue cache so 40ms word-follow polling does zero allocations
     private var cachedWordCue: SubtitleCue? = null
     private var cachedWordTimings: List<WordTiming> = emptyList()
 
-    // One-shot clip playback boundary (used by Replay Current Sentence & Shadowing "听原音")
+    // One-shot clip playback boundary (used by Replay / Prev / Next sentence & Shadowing "听原音")
+    private var singleClipStartMs: Long = 0L
     private var singleClipEndMs: Long? = null
     private var singleClipCueIndex: Int = -1
+    private var awaitingClipSeek: Boolean = false
+    private var singleClipArmedAtMs: Long = 0L
     private var pinnedPausedCueIndex: Int = -1
     private var playRecordingAfterClip: Boolean = false
     private var lastAutoPausedCueIndex: Int = -1
@@ -205,12 +188,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     isBuffering = playbackState == Player.STATE_BUFFERING,
                     durationMs = dur ?: it.durationMs
                 )
-            }
-            if (playbackState == Player.STATE_ENDED) {
-                val state = _uiState.value
-                if (state.isSingleSentenceLoop && state.focusCueForStudy != null) {
-                    seekToCue(state.focusCueForStudy!!, autoPlay = true)
-                }
             }
         }
 
@@ -283,6 +260,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         stopShadowingIfActive()
         singleClipEndMs = null
         singleClipCueIndex = -1
+        awaitingClipSeek = false
         pinnedPausedCueIndex = -1
         playRecordingAfterClip = false
         lastAutoPausedCueIndex = -1
@@ -310,7 +288,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 embeddedTracks = emptyList(),
                 subtitleOffsetMs = 0L,
                 bookmarkedCueIndices = bookmarks,
-                isSingleSentenceLoop = false,
                 abLoopStartMs = null,
                 abLoopEndMs = null,
                 hasShadowingRecording = shadowingRecorder.hasRecording
@@ -409,6 +386,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         stopShadowingPlaybackOnly()
         singleClipEndMs = null
         singleClipCueIndex = -1
+        awaitingClipSeek = false
         pinnedPausedCueIndex = -1
         playRecordingAfterClip = false
         if (exoPlayer.isPlaying) {
@@ -485,6 +463,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun seekTo(positionMs: Long) {
         singleClipEndMs = null
         singleClipCueIndex = -1
+        awaitingClipSeek = false
         pinnedPausedCueIndex = -1
         playRecordingAfterClip = false
         lastAutoPausedCueIndex = -1
@@ -501,7 +480,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val cue = _uiState.value.focusCueForStudy
         if (cue != null) {
             playCueOnceAndPause(cue)
-            showMessage(if (_uiState.value.isSingleSentenceLoop) "重播当前句" else "重播本句（播完自动暂停）")
+            showMessage("重播本句（播完自动暂停）")
         } else {
             seekTo(0L)
             exoPlayer.play()
@@ -516,8 +495,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val offset = _uiState.value.subtitleOffsetMs
         val startMs = (cue.startMs - offset).coerceAtLeast(0L)
         val endMs = (cue.endMs - offset).coerceAtLeast(startMs + 200L)
-        singleClipEndMs = if (_uiState.value.isSingleSentenceLoop) null else endMs
+        singleClipStartMs = startMs
+        singleClipEndMs = endMs
         singleClipCueIndex = cue.index
+        awaitingClipSeek = true
+        singleClipArmedAtMs = System.currentTimeMillis()
         pinnedPausedCueIndex = -1
         exoPlayer.seekTo(startMs)
         _uiState.update {
@@ -534,6 +516,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         stopShadowingPlaybackOnly()
         singleClipEndMs = null
         singleClipCueIndex = -1
+        awaitingClipSeek = false
         pinnedPausedCueIndex = -1
         playRecordingAfterClip = false
         lastAutoPausedCueIndex = -1
@@ -557,13 +540,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             seekRelative(-5_000L)
             return
         }
-        val currentIdx = if (state.activeCueIndex >= 0) {
-            state.activeCueIndex
-        } else {
-            SubtitleParser.findNearestCueIndex(state.externalCues, state.currentPositionMs, state.subtitleOffsetMs)
+        val currentIdx = when {
+            state.activeCueIndex in state.externalCues.indices -> state.activeCueIndex
+            state.lastValidCueIndex in state.externalCues.indices -> state.lastValidCueIndex
+            else -> SubtitleParser.findNearestCueIndex(
+                state.externalCues,
+                state.currentPositionMs,
+                state.subtitleOffsetMs
+            )
         }
         val targetIdx = (currentIdx - 1).coerceAtLeast(0)
-        seekToCue(state.externalCues[targetIdx], autoPlay = true)
+        playCueOnceAndPause(state.externalCues[targetIdx])
+        showMessage("Prev (${targetIdx + 1}/${state.externalCues.size})")
     }
 
     fun nextSentence() {
@@ -572,13 +560,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             seekRelative(5_000L)
             return
         }
-        val currentIdx = if (state.activeCueIndex >= 0) {
-            state.activeCueIndex
-        } else {
-            SubtitleParser.findNearestCueIndex(state.externalCues, state.currentPositionMs, state.subtitleOffsetMs)
+        val currentIdx = when {
+            state.activeCueIndex in state.externalCues.indices -> state.activeCueIndex
+            state.lastValidCueIndex in state.externalCues.indices -> state.lastValidCueIndex
+            else -> SubtitleParser.findNearestCueIndex(
+                state.externalCues,
+                state.currentPositionMs,
+                state.subtitleOffsetMs
+            )
         }
         val targetIdx = (currentIdx + 1).coerceAtMost(state.externalCues.lastIndex)
-        seekToCue(state.externalCues[targetIdx], autoPlay = true)
+        playCueOnceAndPause(state.externalCues[targetIdx])
+        showMessage("Next (${targetIdx + 1}/${state.externalCues.size})")
     }
 
     fun replayCurrentSentence() {
@@ -588,47 +581,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             val now = exoPlayer.currentPosition.coerceAtLeast(0L)
             val start = (now - 3_000L).coerceAtLeast(0L)
+            singleClipStartMs = start
             singleClipEndMs = now.coerceAtLeast(start + 500L)
             singleClipCueIndex = -1
+            awaitingClipSeek = true
+            singleClipArmedAtMs = System.currentTimeMillis()
             pinnedPausedCueIndex = -1
             exoPlayer.seekTo(start)
             exoPlayer.play()
         }
     }
 
-    fun toggleSingleSentenceLoop() {
-        val next = !_uiState.value.isSingleSentenceLoop
-        _uiState.update {
-            it.copy(
-                isSingleSentenceLoop = next,
-                autoPauseAfterSentence = if (next) false else it.autoPauseAfterSentence,
-                abLoopStartMs = if (next) null else it.abLoopStartMs,
-                abLoopEndMs = if (next) null else it.abLoopEndMs
-            )
-        }
-        if (next) {
-            val cue = _uiState.value.focusCueForStudy
-            if (cue != null) {
-                seekToCue(cue, autoPlay = true)
-                showMessage("已开启单句循环")
-            } else {
-                showMessage("需加载外挂字幕后才能单句循环")
-                _uiState.update { it.copy(isSingleSentenceLoop = false) }
-            }
-        } else {
-            showMessage("已关闭单句循环")
-        }
-    }
-
     fun toggleAutoPauseAfterSentence() {
         val next = !_uiState.value.autoPauseAfterSentence
         lastAutoPausedCueIndex = -1
-        _uiState.update {
-            it.copy(
-                autoPauseAfterSentence = next,
-                isSingleSentenceLoop = if (next) false else it.isSingleSentenceLoop
-            )
-        }
+        _uiState.update { it.copy(autoPauseAfterSentence = next) }
         showMessage(if (next) "已开启句末自动暂停" else "已关闭句末自动暂停")
     }
 
@@ -643,7 +610,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         abLoopStartMs = now,
                         abLoopEndMs = null,
-                        isSingleSentenceLoop = false,
                         autoPauseAfterSentence = false
                     )
                 }
@@ -655,7 +621,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     _uiState.update {
                         it.copy(
                             abLoopEndMs = now,
-                            isSingleSentenceLoop = false,
                             autoPauseAfterSentence = false
                         )
                     }
@@ -817,127 +782,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(activePanel = next) }
     }
 
-    // --- Manual Word/Sentence Translation controls (Baidu Translate API) ---
-
-    fun saveBaiduTranslateCredentials(appId: String, secretKey: String) {
-        val updated = _uiState.value.aiApiConfig.copy(
-            baiduAppId = appId.trim(),
-            baiduSecretKey = secretKey.trim()
-        )
-        prefs.saveAiApiConfig(updated)
-        _uiState.update {
-            it.copy(
-                aiApiConfig = updated,
-                manualTranslateError = null
-            )
-        }
-        showMessage("百度翻译密钥已保存到本地")
-    }
-
-    fun updateManualTranslateInput(text: String) {
-        _uiState.update { it.copy(manualTranslateInput = text, manualTranslateError = null) }
-    }
-
-    fun setManualTranslateDirection(direction: BaiduTranslateClient.TranslationDirection) {
-        _uiState.update { it.copy(manualTranslateDirection = direction, manualTranslateError = null) }
-    }
-
-    fun fillManualTranslateWithCurrentSubtitle() {
-        val state = _uiState.value
-        val candidate = state.activeExternalCue?.primaryText?.takeIf { it.isNotBlank() }
-            ?: state.focusCueForStudy?.primaryText?.takeIf { it.isNotBlank() }
-            ?: state.liveEmbeddedPrimary.takeIf { it.isNotBlank() }
-            ?: ""
-        if (candidate.isNotBlank()) {
-            _uiState.update {
-                it.copy(
-                    manualTranslateInput = candidate.trim(),
-                    manualTranslateError = null
-                )
-            }
-        }
-    }
-
-    fun clearManualTranslation() {
-        manualTranslateJob?.cancel()
-        manualTranslateJob = null
-        _uiState.update {
-            it.copy(
-                manualTranslateInput = "",
-                isManualTranslating = false,
-                manualTranslationResult = null,
-                manualTranslateError = null
-            )
-        }
-    }
-
-    fun selectRecentTranslation(item: BaiduTranslateClient.ManualTranslationResult) {
-        manualTranslateJob?.cancel()
-        manualTranslateJob = null
-        _uiState.update {
-            it.copy(
-                manualTranslateInput = item.sourceText,
-                manualTranslateDirection = item.direction,
-                isManualTranslating = false,
-                manualTranslationResult = item,
-                manualTranslateError = null
-            )
-        }
-    }
-
-    fun submitManualTranslation() {
-        val state = _uiState.value
-        val input = state.manualTranslateInput.trim()
-        if (input.isBlank()) {
-            _uiState.update { it.copy(manualTranslateError = "请输入要翻译的单词或句子") }
-            return
-        }
-        val config = state.aiApiConfig
-        if (!config.isBaiduTranslateConfigured) {
-            _uiState.update { it.copy(manualTranslateError = "请先填写并保存百度翻译 APP ID 和密钥") }
-            return
-        }
-
-        val direction = state.manualTranslateDirection
-        manualTranslateJob?.cancel()
-        _uiState.update {
-            it.copy(
-                isManualTranslating = true,
-                manualTranslateError = null
-            )
-        }
-
-        manualTranslateJob = viewModelScope.launch {
-            try {
-                val result = BaiduTranslateClient.translateManualText(
-                    text = input,
-                    direction = direction,
-                    config = config
-                )
-                _uiState.update { current ->
-                    val updatedHistory = (listOf(result) + current.recentTranslations.filterNot {
-                        it.sourceText.equals(result.sourceText, ignoreCase = true) && it.direction == result.direction
-                    }).take(8)
-                    current.copy(
-                        isManualTranslating = false,
-                        manualTranslationResult = result,
-                        manualTranslateError = null,
-                        recentTranslations = updatedHistory
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isManualTranslating = false,
-                        manualTranslateError = e.message ?: "百度翻译失败，请检查网络或密钥配置"
-                    )
-                }
-            }
-        }
-    }
-
     // --- Shadowing (跟读复读) controls ---
 
     fun playOriginalCueForShadowing(playUserRecordingAfter: Boolean = false) {
@@ -946,7 +790,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (cue != null) {
             val start = (cue.startMs - _uiState.value.subtitleOffsetMs).coerceAtLeast(0L)
             val end = (cue.endMs - _uiState.value.subtitleOffsetMs).coerceAtLeast(start + 300L)
+            singleClipStartMs = start
             singleClipEndMs = end
+            singleClipCueIndex = cue.index
+            awaitingClipSeek = true
+            singleClipArmedAtMs = System.currentTimeMillis()
             playRecordingAfterClip = playUserRecordingAfter
             exoPlayer.seekTo(start)
             exoPlayer.play()
@@ -954,7 +802,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             // Fallback: play last 4 seconds
             val now = exoPlayer.currentPosition
             val start = (now - 4000L).coerceAtLeast(0L)
+            singleClipStartMs = start
             singleClipEndMs = now.coerceAtLeast(start + 2000L)
+            singleClipCueIndex = -1
+            awaitingClipSeek = true
+            singleClipArmedAtMs = System.currentTimeMillis()
             playRecordingAfterClip = playUserRecordingAfter
             exoPlayer.seekTo(start)
             exoPlayer.play()
@@ -963,6 +815,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun startShadowingRecording() {
         singleClipEndMs = null
+        awaitingClipSeek = false
         playRecordingAfterClip = false
         if (exoPlayer.isPlaying) exoPlayer.pause()
 
@@ -1007,6 +860,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (_uiState.value.isRecording) stopShadowingRecording()
         if (exoPlayer.isPlaying) exoPlayer.pause()
         singleClipEndMs = null
+        awaitingClipSeek = false
         playRecordingAfterClip = false
 
         val result = shadowingRecorder.playRecording {
@@ -1051,33 +905,43 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
                 val state = _uiState.value
 
-                // Check one-shot clip end (for Replay Current Sentence & Shadowing original clip playback)
+                // Check one-shot clip end (for Prev/Next sentence, Replay Current Sentence & Shadowing)
                 val clipEnd = singleClipEndMs
-                if (clipEnd != null && exoPlayer.isPlaying && pos >= clipEnd) {
-                    singleClipEndMs = null
-                    exoPlayer.pause()
-                    if (singleClipCueIndex >= 0) {
-                        pinnedPausedCueIndex = singleClipCueIndex
-                        singleClipCueIndex = -1
+                if (clipEnd != null && exoPlayer.isPlaying) {
+                    if (awaitingClipSeek) {
+                        val seekSettled = pos < clipEnd && pos >= (singleClipStartMs - 600L).coerceAtLeast(0L)
+                        val seekTimedOut = System.currentTimeMillis() - singleClipArmedAtMs > 600L
+                        if (seekSettled || seekTimedOut) {
+                            awaitingClipSeek = false
+                        }
                     }
-                    if (playRecordingAfterClip) {
-                        playRecordingAfterClip = false
-                        playShadowingRecording()
+                    if (!awaitingClipSeek && pos >= clipEnd) {
+                        singleClipEndMs = null
+                        awaitingClipSeek = false
+                        exoPlayer.pause()
+                        if (singleClipCueIndex >= 0) {
+                            pinnedPausedCueIndex = singleClipCueIndex
+                            singleClipCueIndex = -1
+                        }
+                        if (playRecordingAfterClip) {
+                            playRecordingAfterClip = false
+                            playShadowingRecording()
+                        }
                     }
                 }
 
                 val cues = state.externalCues
                 val activeIdx = if (cues.isNotEmpty()) {
-                    if (!exoPlayer.isPlaying && pinnedPausedCueIndex in cues.indices) {
-                        pinnedPausedCueIndex
-                    } else {
-                        SubtitleParser.findActiveCueIndex(cues, pos, state.subtitleOffsetMs)
+                    when {
+                        awaitingClipSeek && singleClipCueIndex in cues.indices -> singleClipCueIndex
+                        !exoPlayer.isPlaying && pinnedPausedCueIndex in cues.indices -> pinnedPausedCueIndex
+                        else -> SubtitleParser.findActiveCueIndex(cues, pos, state.subtitleOffsetMs)
                     }
                 } else {
                     -1
                 }
 
-                // Compute currently spoken word index for live green-box word following
+                // Compute currently spoken word index for live word-following highlight
                 val activeWordIdx = if (state.wordFollowEnabled && activeIdx in cues.indices) {
                     val cue = cues[activeIdx]
                     val timings = if (cachedWordCue === cue) {
@@ -1093,21 +957,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     -1
                 }
 
-                // Enforce A-B segment loop, single sentence loop, or auto-pause at cue end
+                // Enforce A-B segment loop or auto-pause at cue end
                 val abStart = state.abLoopStartMs
                 val abEnd = state.abLoopEndMs
                 if (abStart != null && abEnd != null && exoPlayer.isPlaying) {
                     if (pos >= abEnd) {
                         exoPlayer.seekTo(abStart)
-                    }
-                } else if (state.isSingleSentenceLoop && exoPlayer.isPlaying && cues.isNotEmpty()) {
-                    val loopCue = state.focusCueForStudy
-                    if (loopCue != null) {
-                        val endBound = (loopCue.endMs - state.subtitleOffsetMs).coerceAtLeast(loopCue.startMs + 200L)
-                        if (pos >= endBound) {
-                            val startBound = (loopCue.startMs - state.subtitleOffsetMs).coerceAtLeast(0L)
-                            exoPlayer.seekTo(startBound)
-                        }
                     }
                 } else if (state.autoPauseAfterSentence && exoPlayer.isPlaying && cues.isNotEmpty()) {
                     val prevIdx = state.lastValidCueIndex
@@ -1155,7 +1010,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         persistCurrentPosition()
         tickerJob?.cancel()
         recordingTimerJob?.cancel()
-        manualTranslateJob?.cancel()
         shadowingRecorder.release()
         if (BackgroundPlaybackService.activeBridge === backgroundBridge) {
             BackgroundPlaybackService.activeBridge = null

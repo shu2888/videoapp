@@ -106,7 +106,6 @@ fun PlayerScreen(
     var showControlsOverlay by remember { mutableStateOf(false) }
     var showTranscriptSheet by remember { mutableStateOf(false) }
     var showMoreSheet by remember { mutableStateOf(false) }
-    var showTranslateSheet by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
 
     val subtitlePickerLauncher = rememberLauncherForActivityResult(
@@ -268,7 +267,6 @@ fun PlayerScreen(
                 onBack()
             },
             onOpenTranscript = { showTranscriptSheet = true },
-            onOpenTranslate = { showTranslateSheet = true },
             onOpenMore = { showMoreSheet = true },
             onToggleFullscreen = { isFullscreen = true },
             onPickSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
@@ -302,25 +300,6 @@ fun PlayerScreen(
         )
     }
 
-    if (showTranslateSheet) {
-        val currentSubtitleForFill = uiState.activeExternalCue?.primaryText?.takeIf { it.isNotBlank() }
-            ?: uiState.focusCueForStudy?.primaryText?.takeIf { it.isNotBlank() }
-            ?: uiState.liveEmbeddedPrimary
-        TranslateSheet(
-            uiState = uiState,
-            currentSubtitleText = currentSubtitleForFill,
-            onInputChange = viewModel::updateManualTranslateInput,
-            onSelectDirection = viewModel::setManualTranslateDirection,
-            onFillCurrentSubtitle = viewModel::fillManualTranslateWithCurrentSubtitle,
-            onClear = viewModel::clearManualTranslation,
-            onTranslate = viewModel::submitManualTranslation,
-            onSelectRecent = viewModel::selectRecentTranslation,
-            onSaveBaiduCredentials = viewModel::saveBaiduTranslateCredentials,
-            onCopyResult = { viewModel.showMessage("已复制译文") },
-            onDismiss = { showTranslateSheet = false }
-        )
-    }
-
     if (showMoreSheet) {
         MoreSettingsSheet(
             uiState = uiState,
@@ -333,14 +312,11 @@ fun PlayerScreen(
             onResetOffset = viewModel::resetSubtitleOffset,
             onSelectEmbeddedTrack = viewModel::selectEmbeddedTrack,
             onToggleFullscreen = { isFullscreen = true },
-            onOpenTranslate = { showTranslateSheet = true },
             onOpenTranscript = { showTranscriptSheet = true },
             onToggleFavorite = viewModel::toggleFavorite,
             onToggleWordFollow = viewModel::setWordFollowEnabled,
             onChangeFullscreenWordHighlightColor = viewModel::setFullscreenWordHighlightColor,
             onTogglePlayerDarkTheme = viewModel::setPlayerDarkTheme,
-            onPrevVideo = viewModel::playPreviousInPlaylist,
-            onNextVideo = viewModel::playNextInPlaylist,
             onDismiss = { showMoreSheet = false }
         )
     }

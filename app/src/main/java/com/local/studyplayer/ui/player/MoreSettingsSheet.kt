@@ -24,12 +24,9 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Fullscreen
-import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -78,14 +75,11 @@ fun MoreSettingsSheet(
     onResetOffset: () -> Unit,
     onSelectEmbeddedTrack: (EmbeddedSubtitleTrack?) -> Unit,
     onToggleFullscreen: () -> Unit,
-    onOpenTranslate: () -> Unit,
     onOpenTranscript: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleWordFollow: (Boolean) -> Unit,
     onChangeFullscreenWordHighlightColor: (Long, String?) -> Unit,
     onTogglePlayerDarkTheme: (Boolean) -> Unit,
-    onPrevVideo: () -> Unit,
-    onNextVideo: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -112,21 +106,11 @@ fun MoreSettingsSheet(
                 maxLines = 2
             )
 
-            // Quick utility row (Translate, Transcript, Fullscreen, Favorite)
+            // Quick utility row (Transcript, Fullscreen, Favorite)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                QuickSheetAction(
-                    icon = Icons.Outlined.Translate,
-                    label = "百度翻译",
-                    tint = AppColors.SubtitleTag,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        onDismiss()
-                        onOpenTranslate()
-                    }
-                )
                 QuickSheetAction(
                     icon = Icons.AutoMirrored.Outlined.Article,
                     label = "台词本",
@@ -154,34 +138,6 @@ fun MoreSettingsSheet(
                     modifier = Modifier.weight(1f),
                     onClick = onToggleFavorite
                 )
-            }
-
-            if (uiState.playlist.size > 1) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    QuickSheetAction(
-                        icon = Icons.Rounded.SkipPrevious,
-                        label = "上一个视频",
-                        tint = AppColors.TextPrimary,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onDismiss()
-                            onPrevVideo()
-                        }
-                    )
-                    QuickSheetAction(
-                        icon = Icons.Rounded.SkipNext,
-                        label = "下一个视频",
-                        tint = AppColors.TextPrimary,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onDismiss()
-                            onNextVideo()
-                        }
-                    )
-                }
             }
 
             // Live Word-Follow Green Box & Dark/Light Transcript Theme toggles

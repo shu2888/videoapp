@@ -44,7 +44,6 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Subtitles
-import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -173,7 +172,6 @@ internal fun TranscriptStudyPortraitLayout(
     onToggleOverlay: () -> Unit,
     onBack: () -> Unit,
     onOpenTranscript: () -> Unit,
-    onOpenTranslate: () -> Unit,
     onOpenMore: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onPickSubtitle: () -> Unit,
@@ -282,12 +280,6 @@ internal fun TranscriptStudyPortraitLayout(
                                 onClick = viewModel::toggleFavorite
                             )
                             VideoMiniIconBadge(
-                                icon = Icons.Outlined.Translate,
-                                contentDescription = "百度翻译",
-                                tint = Color.White,
-                                onClick = onOpenTranslate
-                            )
-                            VideoMiniIconBadge(
                                 icon = Icons.Rounded.Fullscreen,
                                 contentDescription = "全屏播放",
                                 tint = Color.White,
@@ -345,7 +337,6 @@ internal fun TranscriptStudyPortraitLayout(
                     onToggleBookmark = {
                         if (activeCueIdx >= 0) viewModel.toggleCueBookmark(activeCueIdx)
                     },
-                    onOpenTranslate = onOpenTranslate,
                     onOpenTranscript = onOpenTranscript,
                     onToggleAutoPause = viewModel::toggleAutoPauseAfterSentence,
                     onToggleAutoScroll = viewModel::toggleAutoScrollTranscript,
@@ -376,7 +367,7 @@ internal fun TranscriptStudyPortraitLayout(
                 onCycleSubtitleMode = viewModel::cycleSubtitleDisplayMode,
                 onOpenMore = onOpenMore,
                 onSeekTo = viewModel::seekTo,
-                onToggleSingleLoop = viewModel::toggleSingleSentenceLoop,
+                onReplaySentence = viewModel::restartCurrentSentenceOrVideo,
                 onPrevSentence = viewModel::previousSentence,
                 onSeekBack5s = { viewModel.seekRelative(-5_000L) },
                 onTogglePlayPause = viewModel::togglePlayPause,
@@ -731,7 +722,7 @@ private fun ThemedBottomStudyDock(
     onCycleSubtitleMode: () -> Unit,
     onOpenMore: () -> Unit,
     onSeekTo: (Long) -> Unit,
-    onToggleSingleLoop: () -> Unit,
+    onReplaySentence: () -> Unit,
     onPrevSentence: () -> Unit,
     onSeekBack5s: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -837,37 +828,58 @@ private fun ThemedBottomStudyDock(
             )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // Row 3: 5-Button Transport Row
+        // Row 3: 5-Button Transport Row (重播本句 | Prev | Play/Pause | Next | 跟读)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 22.dp),
+                .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .size(44.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onToggleSingleLoop),
-                contentAlignment = Alignment.Center
+                    .clickable(onClick = onReplaySentence)
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
             ) {
-                SingleSentenceLoopIcon(active = uiState.isSingleSentenceLoop, palette = palette)
+                Icon(
+                    imageVector = Icons.Rounded.Replay,
+                    contentDescription = "重播本句",
+                    tint = palette.controlMain,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "重播本句",
+                    color = palette.secondaryText,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
             }
 
-            Box(
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(10.dp))
                     .combinedClickable(
                         onClick = onPrevSentence,
                         onLongClick = onSeekBack5s
-                    ),
-                contentAlignment = Alignment.Center
+                    )
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 CircularSentenceStepIcon(isNext = false, color = palette.controlMain)
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Prev",
+                    color = palette.secondaryText,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
             }
 
             Box(
@@ -889,17 +901,25 @@ private fun ThemedBottomStudyDock(
                 }
             }
 
-            Box(
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(10.dp))
                     .combinedClickable(
                         onClick = onNextSentence,
                         onLongClick = onSeekForward5s
-                    ),
-                contentAlignment = Alignment.Center
+                    )
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 CircularSentenceStepIcon(isNext = true, color = palette.controlMain)
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Next",
+                    color = palette.secondaryText,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
             }
 
             val micBg = when {
@@ -1104,42 +1124,8 @@ private fun BilingualToolbarIcon(mode: SubtitleDisplayMode, palette: TranscriptP
 }
 
 @Composable
-private fun SingleSentenceLoopIcon(active: Boolean, palette: TranscriptPalette) {
-    val tint = if (active) palette.primaryGreen else palette.iconInactive
-    Box(
-        modifier = Modifier.size(30.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val sw = 1.6.dp.toPx()
-            val top = 5.dp.toPx()
-            val bottom = size.height - 5.dp.toPx()
-            val left = 2.dp.toPx()
-            val right = size.width - 2.dp.toPx()
-            drawRoundRect(
-                color = tint,
-                topLeft = Offset(left, top),
-                size = Size(right - left, bottom - top),
-                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
-                style = Stroke(width = sw)
-            )
-            val ax = right - 4.dp.toPx()
-            drawLine(tint, Offset(ax - 2.5.dp.toPx(), top - 2.dp.toPx()), Offset(ax + 0.5.dp.toPx(), top), sw, StrokeCap.Round)
-            drawLine(tint, Offset(ax - 2.5.dp.toPx(), top + 2.dp.toPx()), Offset(ax + 0.5.dp.toPx(), top), sw, StrokeCap.Round)
-        }
-        Text(
-            text = "单句",
-            color = tint,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            lineHeight = 10.sp
-        )
-    }
-}
-
-@Composable
 private fun CircularSentenceStepIcon(isNext: Boolean, color: Color) {
-    Canvas(modifier = Modifier.size(28.dp)) {
+    Canvas(modifier = Modifier.size(24.dp)) {
         val strokeWidth = 2.2.dp.toPx()
         val radius = size.minDimension / 2f - strokeWidth
         val center = Offset(size.width / 2f, size.height / 2f)
@@ -1303,7 +1289,6 @@ private fun ThemedSentenceStudyStrip(
     onPrevSentence: () -> Unit,
     onReplaySentence: () -> Unit,
     onToggleBookmark: () -> Unit,
-    onOpenTranslate: () -> Unit,
     onOpenTranscript: () -> Unit,
     onToggleAutoPause: () -> Unit,
     onToggleAutoScroll: () -> Unit,
@@ -1380,7 +1365,7 @@ private fun ThemedSentenceStudyStrip(
             ) {
                 ThemedStudyActionButton(
                     icon = Icons.Rounded.SkipPrevious,
-                    label = "上一句",
+                    label = "Prev",
                     active = false,
                     palette = palette,
                     modifier = Modifier.weight(1f),
@@ -1401,14 +1386,6 @@ private fun ThemedSentenceStudyStrip(
                     palette = palette,
                     modifier = Modifier.weight(1f),
                     onClick = onToggleBookmark
-                )
-                ThemedStudyActionButton(
-                    icon = Icons.Outlined.Translate,
-                    label = "百度翻译",
-                    active = uiState.isManualTranslating,
-                    palette = palette,
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenTranslate
                 )
             }
         }
