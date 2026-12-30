@@ -567,7 +567,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         val targetIdx = (currentIdx - 1).coerceAtLeast(0)
         playCueOnceAndPause(state.externalCues[targetIdx])
-        showMessage("Prev (${targetIdx + 1}/${state.externalCues.size})")
     }
 
     fun nextSentence() {
@@ -587,7 +586,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         val targetIdx = (currentIdx + 1).coerceAtMost(state.externalCues.lastIndex)
         playCueOnceAndPause(state.externalCues[targetIdx])
-        showMessage("Next (${targetIdx + 1}/${state.externalCues.size})")
     }
 
     fun replayCurrentSentence() {
