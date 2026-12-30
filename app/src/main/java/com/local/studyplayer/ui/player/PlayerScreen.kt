@@ -58,7 +58,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -74,6 +76,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -117,8 +120,15 @@ fun PlayerScreen(
     var isFullscreen by remember { mutableStateOf(false) }
 
     val systemClipboard = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
     val clipboardProxy = remember(systemClipboard) { SelectionCaptureClipboardManager(systemClipboard) }
     val selectionToolbar = remember { SubtitleSelectionToolbar() }
+    var selectionClearVersion by remember { mutableIntStateOf(0) }
+    val clearActiveSubtitleSelection: () -> Unit = {
+        focusManager.clearFocus(force = true)
+        selectionToolbar.hideAfterAction()
+        selectionClearVersion += 1
+    }
     val selectionColors = remember(uiState.subtitleSelectionBgColor) {
         val accent = Color(uiState.subtitleSelectionBgColor)
         TextSelectionColors(
@@ -129,7 +139,7 @@ fun PlayerScreen(
 
     LaunchedEffect(uiState.isPlaying, isFullscreen) {
         if (uiState.isPlaying) {
-            selectionToolbar.hide()
+            selectionToolbar.hideAfterAction()
         }
     }
 
@@ -282,6 +292,9 @@ fun PlayerScreen(
                     displayPrimary = displayPrimary,
                     displaySecondary = displaySecondary,
                     showOverlay = showControlsOverlay,
+                    selectionToolbar = selectionToolbar,
+                    selectionClearVersion = selectionClearVersion,
+                    onClearSelection = clearActiveSubtitleSelection,
                     onToggleOverlay = { showControlsOverlay = !showControlsOverlay },
                     onExitFullscreen = { isFullscreen = false }
                 )
@@ -292,6 +305,9 @@ fun PlayerScreen(
                     displayPrimary = displayPrimary,
                     displaySecondary = displaySecondary,
                     showOverlay = showControlsOverlay,
+                    selectionToolbar = selectionToolbar,
+                    selectionClearVersion = selectionClearVersion,
+                    onClearSelection = clearActiveSubtitleSelection,
                     onToggleOverlay = { showControlsOverlay = !showControlsOverlay },
                     onBack = {
                         viewModel.stopForExitPlayer()
@@ -693,6 +709,9 @@ private fun FullscreenPlayerLayout(
     displayPrimary: String,
     displaySecondary: String,
     showOverlay: Boolean,
+    selectionToolbar: SubtitleSelectionToolbar,
+    selectionClearVersion: Int,
+    onClearSelection: () -> Unit,
     onToggleOverlay: () -> Unit,
     onExitFullscreen: () -> Unit
 ) {
@@ -710,7 +729,13 @@ private fun FullscreenPlayerLayout(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onToggleOverlay
+                onClick = {
+                    if (selectionToolbar.consumeSelectionIfActiveOrJustDismissed()) {
+                        onClearSelection()
+                    } else {
+                        onToggleOverlay()
+                    }
+                }
             )
     ) {
         AndroidView(
@@ -854,8 +879,10 @@ private fun FullscreenPlayerLayout(
                 }
 
                 if (!uiState.isPlaying) {
-                    SelectionContainer {
-                        subtitleLinesContent()
+                    key(selectionClearVersion) {
+                        SelectionContainer {
+                            subtitleLinesContent()
+                        }
                     }
                 } else {
                     subtitleLinesContent()

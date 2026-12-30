@@ -12,8 +12,8 @@ android {
         applicationId = "com.local.studyplayer"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.1.12"
+        versionCode = 26
+        versionName = "1.1.13"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

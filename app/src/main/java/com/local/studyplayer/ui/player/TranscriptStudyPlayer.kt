@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -166,6 +167,9 @@ internal fun TranscriptStudyPortraitLayout(
     displayPrimary: String,
     displaySecondary: String,
     showOverlay: Boolean,
+    selectionToolbar: SubtitleSelectionToolbar,
+    selectionClearVersion: Int,
+    onClearSelection: () -> Unit,
     onToggleOverlay: () -> Unit,
     onBack: () -> Unit,
     onOpenMore: () -> Unit,
@@ -308,6 +312,9 @@ internal fun TranscriptStudyPortraitLayout(
                     palette = palette,
                     displayPrimary = displayPrimary,
                     displaySecondary = displaySecondary,
+                    selectionToolbar = selectionToolbar,
+                    selectionClearVersion = selectionClearVersion,
+                    onClearSelection = onClearSelection,
                     onCueClick = { cue, isActive ->
                         if (isActive) {
                             viewModel.restartCurrentSentenceOrVideo()
@@ -410,6 +417,9 @@ private fun SyncedTranscriptStage(
     palette: TranscriptPalette,
     displayPrimary: String,
     displaySecondary: String,
+    selectionToolbar: SubtitleSelectionToolbar,
+    selectionClearVersion: Int,
+    onClearSelection: () -> Unit,
     onCueClick: (SubtitleCue, Boolean) -> Unit,
     onPickSubtitle: () -> Unit,
     onRestoreSubtitles: () -> Unit
@@ -478,6 +488,9 @@ private fun SyncedTranscriptStage(
                             cue = cue,
                             isActive = isActive,
                             isPlaying = uiState.isPlaying,
+                            selectionToolbar = selectionToolbar,
+                            selectionClearVersion = selectionClearVersion,
+                            onClearSelection = onClearSelection,
                             palette = palette,
                             mode = uiState.subtitleDisplayMode,
                             highlightedTokenIndex = spokenToken,
@@ -504,6 +517,9 @@ private fun SyncedTranscriptStage(
                         cue = liveCue,
                         isActive = true,
                         isPlaying = uiState.isPlaying,
+                        selectionToolbar = selectionToolbar,
+                        selectionClearVersion = selectionClearVersion,
+                        onClearSelection = onClearSelection,
                         palette = palette,
                         mode = uiState.subtitleDisplayMode,
                         highlightedTokenIndex = -1,
@@ -573,6 +589,9 @@ private fun TranscriptCueCard(
     cue: SubtitleCue,
     isActive: Boolean,
     isPlaying: Boolean,
+    selectionToolbar: SubtitleSelectionToolbar,
+    selectionClearVersion: Int,
+    onClearSelection: () -> Unit,
     palette: TranscriptPalette,
     mode: SubtitleDisplayMode,
     highlightedTokenIndex: Int,
@@ -601,7 +620,13 @@ private fun TranscriptCueCard(
             .padding(horizontal = 12.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(cardBg)
-            .then(if (isPlaying) Modifier.clickable(onClick = onCardClick) else Modifier)
+            .clickable {
+                if (selectionToolbar.consumeSelectionIfActiveOrJustDismissed()) {
+                    onClearSelection()
+                } else {
+                    onCardClick()
+                }
+            }
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         val cueTextsContent: @Composable () -> Unit = {
@@ -688,8 +713,10 @@ private fun TranscriptCueCard(
         }
 
         if (!isPlaying) {
-            SelectionContainer {
-                cueTextsContent()
+            key(selectionClearVersion) {
+                SelectionContainer {
+                    cueTextsContent()
+                }
             }
         } else {
             cueTextsContent()

@@ -1,5 +1,6 @@
 package com.local.studyplayer.ui.player
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -66,7 +67,9 @@ internal class SelectionCaptureClipboardManager(
  * Custom Compose TextToolbar that suppresses the default system floating menu and drives
  * a clean top action bar with: 复制 | 全选 | 百度翻译.
  */
-internal class SubtitleSelectionToolbar : TextToolbar {
+internal class SubtitleSelectionToolbar(
+    private val clockMs: () -> Long = { SystemClock.uptimeMillis() }
+) : TextToolbar {
     var isVisible by mutableStateOf(false)
         private set
 
@@ -75,6 +78,8 @@ internal class SubtitleSelectionToolbar : TextToolbar {
 
     var onSelectAllAction by mutableStateOf<(() -> Unit)?>(null)
         private set
+
+    private var lastImplicitDismissAtMs: Long = 0L
 
     override val status: TextToolbarStatus
         get() = if (isVisible) TextToolbarStatus.Shown else TextToolbarStatus.Hidden
@@ -86,15 +91,44 @@ internal class SubtitleSelectionToolbar : TextToolbar {
         onCutRequested: (() -> Unit)?,
         onSelectAllRequested: (() -> Unit)?
     ) {
+        lastImplicitDismissAtMs = 0L
         onCopyAction = onCopyRequested
         onSelectAllAction = onSelectAllRequested
         isVisible = onCopyRequested != null || onSelectAllRequested != null
     }
 
     override fun hide() {
+        if (isVisible) {
+            lastImplicitDismissAtMs = clockMs()
+        }
         isVisible = false
         onCopyAction = null
         onSelectAllAction = null
+    }
+
+    /**
+     * Hides the toolbar as a result of an explicit action (Copy, Translate, Play, or Cancel)
+     * so a subsequent tap on a subtitle immediately seeks without being treated as a dismiss tap.
+     */
+    fun hideAfterAction() {
+        lastImplicitDismissAtMs = 0L
+        isVisible = false
+        onCopyAction = null
+        onSelectAllAction = null
+    }
+
+    /**
+     * Returns true if text selection is currently active OR was just dismissed by the same tap
+     * gesture (within [windowMs]). Consumes the dismiss marker so the next tap proceeds normally.
+     */
+    fun consumeSelectionIfActiveOrJustDismissed(windowMs: Long = 350L): Boolean {
+        val active = isVisible
+        val justDismissed = lastImplicitDismissAtMs > 0L && (clockMs() - lastImplicitDismissAtMs) <= windowMs
+        if (active || justDismissed) {
+            lastImplicitDismissAtMs = 0L
+            return true
+        }
+        return false
     }
 }
 
@@ -136,7 +170,7 @@ internal fun SubtitleSelectionTopActionBar(
                     if (copy != null) {
                         clipboardProxy.captureOnly = false
                         copy.invoke()
-                        toolbar.hide()
+                        toolbar.hideAfterAction()
                         onCopied()
                     }
                 }
@@ -185,7 +219,7 @@ internal fun SubtitleSelectionTopActionBar(
                         } finally {
                             clipboardProxy.captureOnly = false
                         }
-                        toolbar.hide()
+                        toolbar.hideAfterAction()
                         val captured = clipboardProxy.lastCapturedText?.trim().orEmpty()
                         if (captured.isNotEmpty()) {
                             onTranslateSelected(captured)

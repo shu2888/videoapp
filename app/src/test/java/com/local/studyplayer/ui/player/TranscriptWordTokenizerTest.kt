@@ -1,6 +1,8 @@
 package com.local.studyplayer.ui.player
 
+import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -63,5 +65,31 @@ class TranscriptWordTokenizerTest {
         SUBTITLE_SELECTION_BG_PRESETS.forEach { preset ->
             assertEquals(0xFF000000L, preset.argb and 0xFF000000L)
         }
+    }
+
+    @Test
+    fun selectionToolbar_consumesActiveOrJustDismissedTap_andAllowsSeekAfterExplicitAction() {
+        var nowMs = 1_000L
+        val toolbar = SubtitleSelectionToolbar(clockMs = { nowMs })
+
+        // Initially no selection -> tap should seek directly
+        assertFalse(toolbar.consumeSelectionIfActiveOrJustDismissed())
+
+        // Selection active -> tap consumes selection instead of seeking
+        toolbar.showMenu(Rect.Zero, onCopyRequested = {}, onPasteRequested = null, onCutRequested = null, onSelectAllRequested = {})
+        assertTrue(toolbar.consumeSelectionIfActiveOrJustDismissed())
+
+        // Implicit hide (from SelectionContainer tap-to-release) within window -> consumes same tap
+        toolbar.hide()
+        nowMs += 30L
+        assertTrue(toolbar.consumeSelectionIfActiveOrJustDismissed())
+        // Subsequent tap should seek normally
+        assertFalse(toolbar.consumeSelectionIfActiveOrJustDismissed())
+
+        // Explicit hideAfterAction (from Copy / Translate / Cancel) -> next tap seeks immediately
+        toolbar.showMenu(Rect.Zero, onCopyRequested = {}, onPasteRequested = null, onCutRequested = null, onSelectAllRequested = {})
+        toolbar.hideAfterAction()
+        nowMs += 10L
+        assertFalse(toolbar.consumeSelectionIfActiveOrJustDismissed())
     }
 }
