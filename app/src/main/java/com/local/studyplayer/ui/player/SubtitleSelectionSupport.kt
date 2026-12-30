@@ -1,0 +1,231 @@
+package com.local.studyplayer.ui.player
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.local.studyplayer.ui.theme.AppColors
+
+/**
+ * Clipboard proxy that lets our custom "百度翻译" selection action capture the exact
+ * selected text synchronously via SelectionContainer's copy hook without overwriting
+ * the user's system clipboard.
+ */
+internal class SelectionCaptureClipboardManager(
+    private val delegate: ClipboardManager
+) : ClipboardManager by delegate {
+    var captureOnly: Boolean = false
+    var lastCapturedText: String? = null
+
+    override fun setText(annotatedString: AnnotatedString) {
+        lastCapturedText = annotatedString.text
+        if (!captureOnly) {
+            delegate.setText(annotatedString)
+        }
+    }
+}
+
+/**
+ * Custom Compose TextToolbar that suppresses the default system floating menu and drives
+ * a clean top action bar with: 复制 | 全选 | 百度翻译.
+ */
+internal class SubtitleSelectionToolbar : TextToolbar {
+    var isVisible by mutableStateOf(false)
+        private set
+
+    var onCopyAction by mutableStateOf<(() -> Unit)?>(null)
+        private set
+
+    var onSelectAllAction by mutableStateOf<(() -> Unit)?>(null)
+        private set
+
+    override val status: TextToolbarStatus
+        get() = if (isVisible) TextToolbarStatus.Shown else TextToolbarStatus.Hidden
+
+    override fun showMenu(
+        rect: Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?
+    ) {
+        onCopyAction = onCopyRequested
+        onSelectAllAction = onSelectAllRequested
+        isVisible = onCopyRequested != null || onSelectAllRequested != null
+    }
+
+    override fun hide() {
+        isVisible = false
+        onCopyAction = null
+        onSelectAllAction = null
+    }
+}
+
+/**
+ * Floating top action bar shown whenever subtitle text is selected while paused.
+ * Displays: 复制 | 全选 | 百度翻译.
+ */
+@Composable
+internal fun SubtitleSelectionTopActionBar(
+    toolbar: SubtitleSelectionToolbar,
+    clipboardProxy: SelectionCaptureClipboardManager,
+    onCopied: () -> Unit,
+    onAlreadyAllSelected: () -> Unit,
+    onTranslateSelected: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = toolbar.isVisible,
+        enter = fadeIn() + slideInVertically { -it / 2 },
+        exit = fadeOut() + slideOutVertically { -it / 2 },
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .shadow(elevation = 10.dp, shape = RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color(0xF51D2129))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            SelectionTopActionButton(
+                icon = Icons.Rounded.ContentCopy,
+                label = "复制",
+                tint = Color.White,
+                onClick = {
+                    val copy = toolbar.onCopyAction
+                    if (copy != null) {
+                        clipboardProxy.captureOnly = false
+                        copy.invoke()
+                        toolbar.hide()
+                        onCopied()
+                    }
+                }
+            )
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(18.dp)
+                    .background(Color.White.copy(alpha = 0.16f))
+            )
+
+            SelectionTopActionButton(
+                icon = Icons.Rounded.SelectAll,
+                label = "全选",
+                tint = if (toolbar.onSelectAllAction != null) Color.White else Color.White.copy(alpha = 0.55f),
+                onClick = {
+                    val selectAll = toolbar.onSelectAllAction
+                    if (selectAll != null) {
+                        selectAll.invoke()
+                    } else {
+                        onAlreadyAllSelected()
+                    }
+                }
+            )
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(18.dp)
+                    .background(Color.White.copy(alpha = 0.16f))
+            )
+
+            SelectionTopActionButton(
+                icon = Icons.Outlined.Translate,
+                label = "百度翻译",
+                tint = AppColors.SubtitleTag,
+                emphasize = true,
+                onClick = {
+                    val copy = toolbar.onCopyAction
+                    if (copy != null) {
+                        clipboardProxy.captureOnly = true
+                        clipboardProxy.lastCapturedText = null
+                        try {
+                            copy.invoke()
+                        } finally {
+                            clipboardProxy.captureOnly = false
+                        }
+                        toolbar.hide()
+                        val captured = clipboardProxy.lastCapturedText?.trim().orEmpty()
+                        if (captured.isNotEmpty()) {
+                            onTranslateSelected(captured)
+                        }
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectionTopActionButton(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    emphasize: Boolean = false,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (emphasize) AppColors.SubtitleTag.copy(alpha = 0.16f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 13.sp,
+            fontWeight = if (emphasize) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}

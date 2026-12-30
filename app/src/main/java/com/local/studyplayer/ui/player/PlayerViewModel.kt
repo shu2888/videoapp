@@ -16,16 +16,19 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.local.studyplayer.StudyPlayerApp
 import com.local.studyplayer.data.media.ShadowingRecorder
+import com.local.studyplayer.data.model.AiApiConfig
 import com.local.studyplayer.data.model.EmbeddedSubtitleTrack
 import com.local.studyplayer.data.model.SubtitleCue
 import com.local.studyplayer.data.model.SubtitleDisplayMode
 import com.local.studyplayer.data.model.VideoItem
 import com.local.studyplayer.data.model.WordTiming
+import com.local.studyplayer.data.subtitle.BaiduTranslateClient
 import com.local.studyplayer.data.subtitle.SubtitleParser
 import com.local.studyplayer.data.subtitle.WordTimingEngine
 import com.local.studyplayer.service.BackgroundPlaybackBridge
 import com.local.studyplayer.service.BackgroundPlaybackService
 import com.local.studyplayer.ui.common.FormatUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,8 +71,18 @@ data class PlayerUiState(
     val fullscreenSubtitlePosition: Float = 0.72f,
     val fullscreenSubtitleBgAlpha: Float = 0.55f,
     val fullscreenWordHighlightColor: Long = 0xFF2FE06FL,
+    val subtitleSelectionBgColor: Long = 0xFF38BDF8L,
     val subtitleOffsetMs: Long = 0L,
     val bookmarkedCueIndices: Set<Int> = emptySet(),
+
+    // Baidu Translate credentials & panel state (triggered from subtitle text selection)
+    val aiApiConfig: AiApiConfig = AiApiConfig(),
+    val manualTranslateInput: String = "",
+    val manualTranslateDirection: BaiduTranslateClient.TranslationDirection = BaiduTranslateClient.TranslationDirection.AUTO,
+    val isManualTranslating: Boolean = false,
+    val manualTranslationResult: BaiduTranslateClient.ManualTranslationResult? = null,
+    val manualTranslateError: String? = null,
+    val recentTranslations: List<BaiduTranslateClient.ManualTranslationResult> = emptyList(),
 
     // Study modes
     val activePanel: ActiveStudyPanel = ActiveStudyPanel.NONE,
@@ -129,10 +142,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             fullscreenSubtitlePosition = prefs.getFullscreenSubtitlePosition(),
             fullscreenSubtitleBgAlpha = prefs.getFullscreenSubtitleBgAlpha(),
             fullscreenWordHighlightColor = prefs.getFullscreenWordHighlightColor(),
+            subtitleSelectionBgColor = prefs.getSubtitleSelectionBgColor(),
             screenBrightness = prefs.getScreenBrightness(),
             backgroundPlaybackEnabled = prefs.getBackgroundPlaybackEnabled(),
             wordFollowEnabled = prefs.getWordFollowEnabled(),
-            playerDarkTheme = prefs.getPlayerDarkTheme()
+            playerDarkTheme = prefs.getPlayerDarkTheme(),
+            aiApiConfig = prefs.getAiApiConfig()
         )
     )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -140,6 +155,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var tickerJob: Job? = null
     private var recordingTimerJob: Job? = null
     private var messageClearJob: Job? = null
+    private var manualTranslateJob: Job? = null
 
     // Lightweight 1-cue cache so 40ms word-follow polling does zero allocations
     private var cachedWordCue: SubtitleCue? = null
@@ -678,6 +694,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         setFullscreenWordHighlightColor(next.argb, next.name)
     }
 
+    fun setSubtitleSelectionBgColor(argb: Long, label: String? = null) {
+        val opaque = (argb and 0x00FFFFFFL) or 0xFF000000L
+        prefs.saveSubtitleSelectionBgColor(opaque)
+        _uiState.update { it.copy(subtitleSelectionBgColor = opaque) }
+        val desc = label ?: formatColorHex(opaque)
+        showMessage("字幕选中背景色：$desc")
+    }
+
     private var lastVisibleSubtitleMode: SubtitleDisplayMode =
         prefs.getSubtitleDisplayMode().takeIf { it != SubtitleDisplayMode.HIDDEN }
             ?: SubtitleDisplayMode.BILINGUAL
@@ -780,6 +804,148 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             stopShadowingIfActive()
         }
         _uiState.update { it.copy(activePanel = next) }
+    }
+
+    // --- Baidu Translate controls (opened when translating selected subtitle text) ---
+
+    fun saveBaiduTranslateCredentials(appId: String, secretKey: String) {
+        val updated = _uiState.value.aiApiConfig.copy(
+            baiduAppId = appId.trim(),
+            baiduSecretKey = secretKey.trim()
+        )
+        prefs.saveAiApiConfig(updated)
+        _uiState.update {
+            it.copy(
+                aiApiConfig = updated,
+                manualTranslateError = null
+            )
+        }
+        showMessage("百度翻译密钥已保存到本地")
+    }
+
+    fun updateManualTranslateInput(text: String) {
+        _uiState.update { it.copy(manualTranslateInput = text, manualTranslateError = null) }
+    }
+
+    fun setManualTranslateDirection(direction: BaiduTranslateClient.TranslationDirection) {
+        _uiState.update { it.copy(manualTranslateDirection = direction, manualTranslateError = null) }
+    }
+
+    fun fillManualTranslateWithCurrentSubtitle() {
+        val state = _uiState.value
+        val candidate = state.activeExternalCue?.primaryText?.takeIf { it.isNotBlank() }
+            ?: state.focusCueForStudy?.primaryText?.takeIf { it.isNotBlank() }
+            ?: state.liveEmbeddedPrimary.takeIf { it.isNotBlank() }
+            ?: ""
+        if (candidate.isNotBlank()) {
+            _uiState.update {
+                it.copy(
+                    manualTranslateInput = candidate.trim(),
+                    manualTranslateError = null
+                )
+            }
+        }
+    }
+
+    fun clearManualTranslation() {
+        manualTranslateJob?.cancel()
+        manualTranslateJob = null
+        _uiState.update {
+            it.copy(
+                manualTranslateInput = "",
+                isManualTranslating = false,
+                manualTranslationResult = null,
+                manualTranslateError = null
+            )
+        }
+    }
+
+    fun selectRecentTranslation(item: BaiduTranslateClient.ManualTranslationResult) {
+        manualTranslateJob?.cancel()
+        manualTranslateJob = null
+        _uiState.update {
+            it.copy(
+                manualTranslateInput = item.sourceText,
+                manualTranslateDirection = item.direction,
+                isManualTranslating = false,
+                manualTranslationResult = item,
+                manualTranslateError = null
+            )
+        }
+    }
+
+    /**
+     * Populates the Baidu Translate sheet with selected subtitle text and immediately submits
+     * translation if Baidu credentials are already configured.
+     */
+    fun translateSelectedSubtitleText(selectedText: String) {
+        val trimmed = selectedText.trim()
+        manualTranslateJob?.cancel()
+        manualTranslateJob = null
+        _uiState.update {
+            it.copy(
+                manualTranslateInput = trimmed,
+                manualTranslateDirection = BaiduTranslateClient.TranslationDirection.AUTO,
+                manualTranslationResult = null,
+                manualTranslateError = null
+            )
+        }
+        if (trimmed.isNotEmpty() && _uiState.value.aiApiConfig.isBaiduTranslateConfigured) {
+            submitManualTranslation()
+        }
+    }
+
+    fun submitManualTranslation() {
+        val state = _uiState.value
+        val input = state.manualTranslateInput.trim()
+        if (input.isBlank()) {
+            _uiState.update { it.copy(manualTranslateError = "请输入要翻译的单词或句子") }
+            return
+        }
+        val config = state.aiApiConfig
+        if (!config.isBaiduTranslateConfigured) {
+            _uiState.update { it.copy(manualTranslateError = "请先填写并保存百度翻译 APP ID 和密钥") }
+            return
+        }
+
+        val direction = state.manualTranslateDirection
+        manualTranslateJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isManualTranslating = true,
+                manualTranslateError = null
+            )
+        }
+
+        manualTranslateJob = viewModelScope.launch {
+            try {
+                val result = BaiduTranslateClient.translateManualText(
+                    text = input,
+                    direction = direction,
+                    config = config
+                )
+                _uiState.update { current ->
+                    val updatedHistory = (listOf(result) + current.recentTranslations.filterNot {
+                        it.sourceText.equals(result.sourceText, ignoreCase = true) && it.direction == result.direction
+                    }).take(8)
+                    current.copy(
+                        isManualTranslating = false,
+                        manualTranslationResult = result,
+                        manualTranslateError = null,
+                        recentTranslations = updatedHistory
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isManualTranslating = false,
+                        manualTranslateError = e.message ?: "百度翻译失败，请检查网络或密钥配置"
+                    )
+                }
+            }
+        }
     }
 
     // --- Shadowing (跟读复读) controls ---
@@ -1010,6 +1176,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         persistCurrentPosition()
         tickerJob?.cancel()
         recordingTimerJob?.cancel()
+        manualTranslateJob?.cancel()
         shadowingRecorder.release()
         if (BackgroundPlaybackService.activeBridge === backgroundBridge) {
             BackgroundPlaybackService.activeBridge = null
@@ -1049,6 +1216,16 @@ internal val FULLSCREEN_WORD_COLOR_PRESETS: List<WordHighlightColorPreset> = lis
     WordHighlightColorPreset("樱花粉", 0xFFF472B6L),
     WordHighlightColorPreset("亮紫", 0xFFC084FCL),
     WordHighlightColorPreset("纯白", 0xFFFFFFFFL)
+)
+
+internal val SUBTITLE_SELECTION_BG_PRESETS: List<WordHighlightColorPreset> = listOf(
+    WordHighlightColorPreset("天蓝", 0xFF38BDF8L),
+    WordHighlightColorPreset("翠绿", 0xFF2FE06FL),
+    WordHighlightColorPreset("亮黄", 0xFFFFD54FL),
+    WordHighlightColorPreset("珊瑚橙", 0xFFFF8A4CL),
+    WordHighlightColorPreset("樱花粉", 0xFFF472B6L),
+    WordHighlightColorPreset("亮紫", 0xFFC084FCL),
+    WordHighlightColorPreset("暖灰", 0xFF94A3B8L)
 )
 
 internal fun parseHexColorOrNull(input: String): Long? {

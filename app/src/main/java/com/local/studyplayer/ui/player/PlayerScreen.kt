@@ -29,9 +29,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.SubtitlesOff
@@ -49,6 +53,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -67,7 +72,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -106,7 +113,25 @@ fun PlayerScreen(
     var showControlsOverlay by remember { mutableStateOf(false) }
     var showTranscriptSheet by remember { mutableStateOf(false) }
     var showMoreSheet by remember { mutableStateOf(false) }
+    var showTranslateSheet by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
+
+    val systemClipboard = LocalClipboardManager.current
+    val clipboardProxy = remember(systemClipboard) { SelectionCaptureClipboardManager(systemClipboard) }
+    val selectionToolbar = remember { SubtitleSelectionToolbar() }
+    val selectionColors = remember(uiState.subtitleSelectionBgColor) {
+        val accent = Color(uiState.subtitleSelectionBgColor)
+        TextSelectionColors(
+            handleColor = accent,
+            backgroundColor = accent.copy(alpha = 0.42f)
+        )
+    }
+
+    LaunchedEffect(uiState.isPlaying, isFullscreen) {
+        if (uiState.isPlaying) {
+            selectionToolbar.hide()
+        }
+    }
 
     val subtitlePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -244,47 +269,78 @@ fun PlayerScreen(
     // Determine currently displayed primary & secondary bilingual lines
     val (displayPrimary, displaySecondary) = resolveSubtitleTexts(uiState)
 
-    if (isFullscreen) {
-        FullscreenPlayerLayout(
-            viewModel = viewModel,
-            uiState = uiState,
-            displayPrimary = displayPrimary,
-            displaySecondary = displaySecondary,
-            showOverlay = showControlsOverlay,
-            onToggleOverlay = { showControlsOverlay = !showControlsOverlay },
-            onExitFullscreen = { isFullscreen = false }
-        )
-    } else {
-        TranscriptStudyPortraitLayout(
-            viewModel = viewModel,
-            uiState = uiState,
-            displayPrimary = displayPrimary,
-            displaySecondary = displaySecondary,
-            showOverlay = showControlsOverlay,
-            onToggleOverlay = { showControlsOverlay = !showControlsOverlay },
-            onBack = {
-                viewModel.stopForExitPlayer()
-                onBack()
-            },
-            onOpenMore = { showMoreSheet = true },
-            onToggleFullscreen = { isFullscreen = true },
-            onPickSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
-            onToggleShadowingRecord = {
-                if (uiState.isRecording) {
-                    viewModel.stopShadowingRecording()
-                } else {
-                    val granted = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (granted) {
-                        viewModel.startShadowingRecording()
-                    } else {
-                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    CompositionLocalProvider(
+        LocalTextToolbar provides selectionToolbar,
+        LocalClipboardManager provides clipboardProxy,
+        LocalTextSelectionColors provides selectionColors
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (isFullscreen) {
+                FullscreenPlayerLayout(
+                    viewModel = viewModel,
+                    uiState = uiState,
+                    displayPrimary = displayPrimary,
+                    displaySecondary = displaySecondary,
+                    showOverlay = showControlsOverlay,
+                    onToggleOverlay = { showControlsOverlay = !showControlsOverlay },
+                    onExitFullscreen = { isFullscreen = false }
+                )
+            } else {
+                TranscriptStudyPortraitLayout(
+                    viewModel = viewModel,
+                    uiState = uiState,
+                    displayPrimary = displayPrimary,
+                    displaySecondary = displaySecondary,
+                    showOverlay = showControlsOverlay,
+                    onToggleOverlay = { showControlsOverlay = !showControlsOverlay },
+                    onBack = {
+                        viewModel.stopForExitPlayer()
+                        onBack()
+                    },
+                    onOpenMore = { showMoreSheet = true },
+                    onToggleFullscreen = { isFullscreen = true },
+                    onPickSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
+                    onToggleShadowingRecord = {
+                        if (uiState.isRecording) {
+                            viewModel.stopShadowingRecording()
+                        } else {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                viewModel.startShadowingRecording()
+                            } else {
+                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
                     }
-                }
+                )
             }
-        )
+
+            // Floating top selection toolbar when paused subtitle text is selected: 复制 | 全选 | 百度翻译
+            SubtitleSelectionTopActionBar(
+                toolbar = selectionToolbar,
+                clipboardProxy = clipboardProxy,
+                onCopied = { viewModel.showMessage("已复制选中字幕") },
+                onAlreadyAllSelected = { viewModel.showMessage("已全选当前字幕") },
+                onTranslateSelected = { selectedText ->
+                    viewModel.translateSelectedSubtitleText(selectedText)
+                    showTranslateSheet = true
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .then(
+                        if (isFullscreen) {
+                            Modifier.padding(top = 12.dp)
+                        } else {
+                            Modifier
+                                .statusBarsPadding()
+                                .padding(top = 8.dp)
+                        }
+                    )
+            )
+        }
     }
 
     if (showTranscriptSheet) {
@@ -296,6 +352,25 @@ fun PlayerScreen(
             onToggleBookmark = viewModel::toggleCueBookmark,
             onPickSubtitleFile = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
             onDismiss = { showTranscriptSheet = false }
+        )
+    }
+
+    if (showTranslateSheet) {
+        val currentSubtitleForFill = uiState.activeExternalCue?.primaryText?.takeIf { it.isNotBlank() }
+            ?: uiState.focusCueForStudy?.primaryText?.takeIf { it.isNotBlank() }
+            ?: uiState.liveEmbeddedPrimary
+        TranslateSheet(
+            uiState = uiState,
+            currentSubtitleText = currentSubtitleForFill,
+            onInputChange = viewModel::updateManualTranslateInput,
+            onSelectDirection = viewModel::setManualTranslateDirection,
+            onFillCurrentSubtitle = viewModel::fillManualTranslateWithCurrentSubtitle,
+            onClear = viewModel::clearManualTranslation,
+            onTranslate = viewModel::submitManualTranslation,
+            onSelectRecent = viewModel::selectRecentTranslation,
+            onSaveBaiduCredentials = viewModel::saveBaiduTranslateCredentials,
+            onCopyResult = { viewModel.showMessage("已复制译文") },
+            onDismiss = { showTranslateSheet = false }
         )
     }
 
@@ -315,6 +390,7 @@ fun PlayerScreen(
             onToggleFavorite = viewModel::toggleFavorite,
             onToggleWordFollow = viewModel::setWordFollowEnabled,
             onChangeFullscreenWordHighlightColor = viewModel::setFullscreenWordHighlightColor,
+            onChangeSubtitleSelectionBgColor = viewModel::setSubtitleSelectionBgColor,
             onTogglePlayerDarkTheme = viewModel::setPlayerDarkTheme,
             onDismiss = { showMoreSheet = false }
         )
@@ -655,28 +731,33 @@ private fun FullscreenPlayerLayout(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Overlay translated subtitles at user-customized vertical position (0% top edge .. 100% bottom edge, draggable)
+        // Overlay translated subtitles at user-customized vertical position (0% top edge .. 100% bottom edge)
         if (uiState.subtitleDisplayMode != SubtitleDisplayMode.HIDDEN &&
             (displayPrimary.isNotBlank() || displaySecondary.isNotBlank())
         ) {
             val verticalBias = (uiState.fullscreenSubtitlePosition * 2f - 1f).coerceIn(-1.0f, 1.0f)
+            val dragModifier = if (uiState.isPlaying) {
+                Modifier.pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = { isDraggingSubtitle = true },
+                        onDragEnd = { isDraggingSubtitle = false },
+                        onDragCancel = { isDraggingSubtitle = false },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            val delta = dragAmount / containerHeightPx
+                            viewModel.setFullscreenSubtitlePosition(latestSubtitlePos + delta)
+                        }
+                    )
+                }
+            } else {
+                Modifier
+            }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .align(BiasAlignment(horizontalBias = 0f, verticalBias = verticalBias))
                     .padding(horizontal = 24.dp, vertical = 2.dp)
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onDragStart = { isDraggingSubtitle = true },
-                            onDragEnd = { isDraggingSubtitle = false },
-                            onDragCancel = { isDraggingSubtitle = false },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                val delta = dragAmount / containerHeightPx
-                                viewModel.setFullscreenSubtitlePosition(latestSubtitlePos + delta)
-                            }
-                        )
-                    }
+                    .then(dragModifier)
                     .clip(RoundedCornerShape(10.dp))
                     .background(
                         Color.Black.copy(
@@ -709,62 +790,75 @@ private fun FullscreenPlayerLayout(
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
                 }
-                if (displayPrimary.isNotBlank()) {
-                    val wordRanges = remember(displayPrimary) {
-                        WordTimingEngine.findWordCharRanges(displayPrimary)
-                    }
-                    val activeWordRange = if (
-                        uiState.wordFollowEnabled &&
-                        uiState.hasExternalSubtitles &&
-                        uiState.activeCueIndex >= 0
-                    ) {
-                        wordRanges.getOrNull(uiState.activeWordIndex)
-                    } else {
-                        null
-                    }
-                    val highlightColor = Color(uiState.fullscreenWordHighlightColor)
-                    val annotatedPrimary = remember(
-                        displayPrimary,
-                        activeWordRange,
-                        uiState.fullscreenWordHighlightColor
-                    ) {
-                        buildAnnotatedString {
-                            append(displayPrimary)
-                            if (activeWordRange != null &&
-                                activeWordRange.first >= 0 &&
-                                activeWordRange.last < displayPrimary.length
-                            ) {
-                                addStyle(
-                                    style = SpanStyle(
-                                        color = highlightColor,
-                                        fontWeight = FontWeight.ExtraBold
-                                    ),
-                                    start = activeWordRange.first,
-                                    end = activeWordRange.last + 1
-                                )
+
+                val subtitleLinesContent: @Composable () -> Unit = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (displayPrimary.isNotBlank()) {
+                            val wordRanges = remember(displayPrimary) {
+                                WordTimingEngine.findWordCharRanges(displayPrimary)
                             }
+                            val activeWordRange = if (
+                                uiState.wordFollowEnabled &&
+                                uiState.hasExternalSubtitles &&
+                                uiState.activeCueIndex >= 0
+                            ) {
+                                wordRanges.getOrNull(uiState.activeWordIndex)
+                            } else {
+                                null
+                            }
+                            val highlightColor = Color(uiState.fullscreenWordHighlightColor)
+                            val annotatedPrimary = remember(
+                                displayPrimary,
+                                activeWordRange,
+                                uiState.fullscreenWordHighlightColor
+                            ) {
+                                buildAnnotatedString {
+                                    append(displayPrimary)
+                                    if (activeWordRange != null &&
+                                        activeWordRange.first >= 0 &&
+                                        activeWordRange.last < displayPrimary.length
+                                    ) {
+                                        addStyle(
+                                            style = SpanStyle(
+                                                color = highlightColor,
+                                                fontWeight = FontWeight.ExtraBold
+                                            ),
+                                            start = activeWordRange.first,
+                                            end = activeWordRange.last + 1
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = annotatedPrimary,
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Normal,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 19.sp,
+                                style = TextStyle(shadow = textShadow)
+                            )
+                        }
+                        if (displaySecondary.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = displaySecondary,
+                                color = Color(0xFFE0E0E8),
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                lineHeight = 17.sp,
+                                style = TextStyle(shadow = textShadow)
+                            )
                         }
                     }
-                    Text(
-                        text = annotatedPrimary,
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 19.sp,
-                        style = TextStyle(shadow = textShadow)
-                    )
                 }
-                if (displaySecondary.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = displaySecondary,
-                        color = Color(0xFFE0E0E8),
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center,
-                        lineHeight = 17.sp,
-                        style = TextStyle(shadow = textShadow)
-                    )
+
+                if (!uiState.isPlaying) {
+                    SelectionContainer {
+                        subtitleLinesContent()
+                    }
+                } else {
+                    subtitleLinesContent()
                 }
             }
         }

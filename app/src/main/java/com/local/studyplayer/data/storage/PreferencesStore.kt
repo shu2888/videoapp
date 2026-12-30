@@ -143,6 +143,28 @@ class PreferencesStore(context: Context) {
         prefs.edit().putFloat(KEY_SCREEN_BRIGHTNESS, value).apply()
     }
 
+    fun getAiApiConfig(): com.local.studyplayer.data.model.AiApiConfig {
+        val raw = prefs.getString(KEY_AI_API_CONFIG, null)
+            ?: return com.local.studyplayer.data.model.AiApiConfig()
+        return try {
+            val obj = JSONObject(raw)
+            com.local.studyplayer.data.model.AiApiConfig(
+                baiduAppId = obj.optString("baiduAppId", ""),
+                baiduSecretKey = obj.optString("baiduSecretKey", "")
+            )
+        } catch (_: Exception) {
+            com.local.studyplayer.data.model.AiApiConfig()
+        }
+    }
+
+    fun saveAiApiConfig(config: com.local.studyplayer.data.model.AiApiConfig) {
+        val obj = JSONObject().apply {
+            put("baiduAppId", config.baiduAppId.trim())
+            put("baiduSecretKey", config.baiduSecretKey.trim())
+        }
+        prefs.edit().putString(KEY_AI_API_CONFIG, obj.toString()).apply()
+    }
+
     fun getWordFollowEnabled(): Boolean {
         return prefs.getBoolean(KEY_WORD_FOLLOW, true)
     }
@@ -167,10 +189,19 @@ class PreferencesStore(context: Context) {
         prefs.edit().putLong(KEY_FULLSCREEN_WORD_COLOR, argb).apply()
     }
 
+    fun getSubtitleSelectionBgColor(): Long {
+        return prefs.getLong(KEY_SUBTITLE_SELECTION_BG_COLOR, DEFAULT_SUBTITLE_SELECTION_BG_COLOR)
+    }
+
+    fun saveSubtitleSelectionBgColor(argb: Long) {
+        prefs.edit().putLong(KEY_SUBTITLE_SELECTION_BG_COLOR, argb).apply()
+    }
+
     companion object {
         const val DEFAULT_FULLSCREEN_SUB_POS = 0.72f
         const val DEFAULT_FULLSCREEN_SUB_BG_ALPHA = 0.55f
         const val DEFAULT_FULLSCREEN_WORD_COLOR = 0xFF2FE06FL
+        const val DEFAULT_SUBTITLE_SELECTION_BG_COLOR = 0xFF38BDF8L
         const val BRIGHTNESS_FOLLOW_SYSTEM = -1.0f
 
         private const val PREFS_NAME = "local_study_player_prefs"
@@ -183,8 +214,10 @@ class PreferencesStore(context: Context) {
         private const val KEY_FULLSCREEN_SUB_BG_ALPHA = "fullscreen_sub_bg_alpha"
         private const val KEY_BACKGROUND_PLAYBACK = "background_playback_enabled"
         private const val KEY_SCREEN_BRIGHTNESS = "screen_brightness"
+        private const val KEY_AI_API_CONFIG = "ai_api_config"
         private const val KEY_WORD_FOLLOW = "word_follow_enabled"
         private const val KEY_PLAYER_DARK_THEME = "player_dark_theme"
         private const val KEY_FULLSCREEN_WORD_COLOR = "fullscreen_word_highlight_color"
+        private const val KEY_SUBTITLE_SELECTION_BG_COLOR = "subtitle_selection_bg_color"
     }
 }

@@ -79,6 +79,7 @@ fun MoreSettingsSheet(
     onToggleFavorite: () -> Unit,
     onToggleWordFollow: (Boolean) -> Unit,
     onChangeFullscreenWordHighlightColor: (Long, String?) -> Unit,
+    onChangeSubtitleSelectionBgColor: (Long, String?) -> Unit,
     onTogglePlayerDarkTheme: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -212,6 +213,13 @@ fun MoreSettingsSheet(
             FullscreenWordColorSection(
                 selectedColorArgb = uiState.fullscreenWordHighlightColor,
                 onSelectColor = onChangeFullscreenWordHighlightColor
+            )
+
+            // Subtitle Selection Highlight Background Color Picker (used when long-pressing paused subtitles)
+            SubtitleSelectionBgColorSection(
+                selectedColorArgb = uiState.subtitleSelectionBgColor,
+                isDarkTheme = uiState.playerDarkTheme,
+                onSelectColor = onChangeSubtitleSelectionBgColor
             )
 
             // 1. Screen Brightness (+/- stepper + follow system reset)
@@ -660,7 +668,105 @@ private fun FullscreenWordColorSection(
     selectedColorArgb: Long,
     onSelectColor: (Long, String?) -> Unit
 ) {
-    val activePresetName = FULLSCREEN_WORD_COLOR_PRESETS.firstOrNull { it.argb == selectedColorArgb }?.name
+    val previewColor = Color(selectedColorArgb)
+    CustomColorPickerSection(
+        titlePrefix = "全屏逐词高亮颜色",
+        presets = FULLSCREEN_WORD_COLOR_PRESETS,
+        placeholderHex = "#2FE06F",
+        selectedColorArgb = selectedColorArgb,
+        onSelectColor = onSelectColor
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xE0111318))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val sampleText = remember(selectedColorArgb) {
+                buildAnnotatedString {
+                    append("Yes, I am ")
+                    withStyle(
+                        SpanStyle(
+                            color = previewColor,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    ) {
+                        append("meeting")
+                    }
+                    append(" my sister.")
+                }
+            }
+            Text(
+                text = sampleText,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Normal
+            )
+        }
+    }
+}
+
+@Composable
+private fun SubtitleSelectionBgColorSection(
+    selectedColorArgb: Long,
+    isDarkTheme: Boolean,
+    onSelectColor: (Long, String?) -> Unit
+) {
+    val selectionBg = Color(selectedColorArgb).copy(alpha = 0.42f)
+    val cardBg = if (isDarkTheme) Color(0xFF27523A) else Color(0xFFEBFFF2)
+    val textColor = if (isDarkTheme) Color.White else Color(0xFF1C2026)
+
+    CustomColorPickerSection(
+        titlePrefix = "字幕选中区域背景色",
+        presets = SUBTITLE_SELECTION_BG_PRESETS,
+        placeholderHex = "#38BDF8",
+        selectedColorArgb = selectedColorArgb,
+        onSelectColor = onSelectColor
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(cardBg)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val sampleText = remember(selectedColorArgb, isDarkTheme) {
+                buildAnnotatedString {
+                    append("暂停长按可选中 ")
+                    withStyle(
+                        SpanStyle(
+                            background = selectionBg,
+                            fontWeight = FontWeight.Bold
+                        )
+                    ) {
+                        append("confident and happy")
+                    }
+                    append(" 进行复制或翻译")
+                }
+            }
+            Text(
+                text = sampleText,
+                color = textColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun CustomColorPickerSection(
+    titlePrefix: String,
+    presets: List<WordHighlightColorPreset>,
+    placeholderHex: String,
+    selectedColorArgb: Long,
+    onSelectColor: (Long, String?) -> Unit,
+    previewContent: @Composable () -> Unit
+) {
+    val activePresetName = presets.firstOrNull { it.argb == selectedColorArgb }?.name
     val currentHex = formatColorHex(selectedColorArgb)
     var hexInput by remember(selectedColorArgb) { mutableStateOf(currentHex) }
     var hexError by remember { mutableStateOf<String?>(null) }
@@ -674,7 +780,7 @@ private fun FullscreenWordColorSection(
     val parsedDraftArgb = parseHexColorOrNull(hexInput)
 
     SectionBlock(
-        title = "全屏逐词高亮颜色 (${activePresetName ?: "自定义"} $currentHex)"
+        title = "$titlePrefix (${activePresetName ?: "自定义"} $currentHex)"
     ) {
         Column(
             modifier = Modifier
@@ -685,36 +791,7 @@ private fun FullscreenWordColorSection(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Live fullscreen preview pill
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xE0111318))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                val sampleText = remember(selectedColorArgb) {
-                    buildAnnotatedString {
-                        append("Yes, I am ")
-                        withStyle(
-                            SpanStyle(
-                                color = previewColor,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        ) {
-                            append("meeting")
-                        }
-                        append(" my sister.")
-                    }
-                }
-                Text(
-                    text = sampleText,
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Normal
-                )
-            }
+            previewContent()
 
             // Preset circular color swatches
             Row(
@@ -724,7 +801,7 @@ private fun FullscreenWordColorSection(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FULLSCREEN_WORD_COLOR_PRESETS.forEach { preset ->
+                presets.forEach { preset ->
                     val isSelected = preset.argb == selectedColorArgb
                     val swatchColor = Color(preset.argb)
                     val checkTint = if (swatchColor.luminance() > 0.55f) Color(0xFF111318) else Color.White
@@ -794,7 +871,7 @@ private fun FullscreenWordColorSection(
                     singleLine = true,
                     placeholder = {
                         Text(
-                            text = "#2FE06F",
+                            text = placeholderHex,
                             color = AppColors.TextTertiary,
                             fontSize = 12.sp
                         )

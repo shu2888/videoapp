@@ -54,4 +54,14 @@ class TranscriptWordTokenizerTest {
             assertEquals(0xFF000000L, preset.argb and 0xFF000000L)
         }
     }
+
+    @Test
+    fun subtitleSelectionBgPresets_areOpaqueAndUnique() {
+        assertTrue(SUBTITLE_SELECTION_BG_PRESETS.size >= 5)
+        val uniqueColors = SUBTITLE_SELECTION_BG_PRESETS.map { it.argb }.toSet()
+        assertEquals(SUBTITLE_SELECTION_BG_PRESETS.size, uniqueColors.size)
+        SUBTITLE_SELECTION_BG_PRESETS.forEach { preset ->
+            assertEquals(0xFF000000L, preset.argb and 0xFF000000L)
+        }
+    }
 }

@@ -477,6 +477,7 @@ private fun SyncedTranscriptStage(
                         TranscriptCueCard(
                             cue = cue,
                             isActive = isActive,
+                            isPlaying = uiState.isPlaying,
                             palette = palette,
                             mode = uiState.subtitleDisplayMode,
                             highlightedTokenIndex = spokenToken,
@@ -502,6 +503,7 @@ private fun SyncedTranscriptStage(
                     TranscriptCueCard(
                         cue = liveCue,
                         isActive = true,
+                        isPlaying = uiState.isPlaying,
                         palette = palette,
                         mode = uiState.subtitleDisplayMode,
                         highlightedTokenIndex = -1,
@@ -570,6 +572,7 @@ private fun SyncedTranscriptStage(
 private fun TranscriptCueCard(
     cue: SubtitleCue,
     isActive: Boolean,
+    isPlaying: Boolean,
     palette: TranscriptPalette,
     mode: SubtitleDisplayMode,
     highlightedTokenIndex: Int,
@@ -598,10 +601,10 @@ private fun TranscriptCueCard(
             .padding(horizontal = 12.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(cardBg)
-            .clickable(onClick = onCardClick)
+            .then(if (isPlaying) Modifier.clickable(onClick = onCardClick) else Modifier)
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
-        SelectionContainer {
+        val cueTextsContent: @Composable () -> Unit = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -682,6 +685,14 @@ private fun TranscriptCueCard(
                     )
                 }
             }
+        }
+
+        if (!isPlaying) {
+            SelectionContainer {
+                cueTextsContent()
+            }
+        } else {
+            cueTextsContent()
         }
     }
 }
