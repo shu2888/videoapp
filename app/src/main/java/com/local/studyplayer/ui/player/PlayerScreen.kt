@@ -429,10 +429,39 @@ fun PlayerScreen(
     }
 
     editingCue?.let { cue ->
+        val canMergeNext = cue.index + 1 in uiState.externalCues.indices
         SubtitleEditDialog(
             cue = cue,
-            onSave = { newPrimary, newSecondary ->
-                viewModel.updateSubtitleCue(cue.index, newPrimary, newSecondary)
+            canMergeNext = canMergeNext,
+            isDarkTheme = uiState.playerDarkTheme,
+            onSave = { newStart, newEnd, newPrimary, newSecondary ->
+                viewModel.updateSubtitleCue(cue.index, newStart, newEnd, newPrimary, newSecondary)
+                editingCue = null
+            },
+            onDelete = {
+                viewModel.deleteSubtitleCue(cue.index)
+                editingCue = null
+            },
+            onSplit = { startMs, endMs, primaryText, secondaryText, primaryCursor, secondaryCursor ->
+                viewModel.splitSubtitleCue(
+                    cueIndex = cue.index,
+                    draftStartMs = startMs,
+                    draftEndMs = endMs,
+                    draftPrimary = primaryText,
+                    draftSecondary = secondaryText,
+                    primaryCursor = primaryCursor,
+                    secondaryCursor = secondaryCursor
+                )
+                editingCue = null
+            },
+            onMergeNext = { startMs, endMs, primaryText, secondaryText ->
+                viewModel.mergeSubtitleCueWithNext(
+                    cueIndex = cue.index,
+                    draftStartMs = startMs,
+                    draftEndMs = endMs,
+                    draftPrimary = primaryText,
+                    draftSecondary = secondaryText
+                )
                 editingCue = null
             },
             onDismiss = { editingCue = null }

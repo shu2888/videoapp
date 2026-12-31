@@ -194,4 +194,25 @@ class TranscriptWordTokenizerTest {
         assertEquals("", updated[2].secondaryText)
         assertEquals(2, updated[2].wordTimings.size)
     }
+
+    @Test
+    fun subtitleEditorHelpers_splitMergeAndFormatTenthsCleanly() {
+        assertEquals("00:04.0", formatEditorTimeTenths(4_000L))
+        assertEquals("00:05.8", formatEditorTimeTenths(5_800L))
+        assertEquals("1:02:03.5", formatEditorTimeTenths(3_723_500L))
+
+        // Cursor-based split
+        val (cLeft, cRight) = splitTextAtCursorOrMidpoint("Hi, what can I get for you today?", cursor = 14)
+        assertEquals("Hi, what can I", cLeft)
+        assertEquals("get for you today?", cRight)
+
+        // Automatic midpoint split on English sentence & Chinese punctuation
+        val (zhLeft, zhRight) = splitTextAtCursorOrMidpoint("嗨，今天有什么可以帮您的吗？", cursor = null)
+        assertTrue(zhLeft.isNotEmpty() && zhRight.isNotEmpty())
+        assertEquals("嗨，今天有什么可以帮您的吗？", zhLeft + zhRight)
+
+        // Smart merge spacing: space for English, seamless join for CJK
+        assertEquals("Hello world! How are you?", joinMergedSubtitleLines("Hello world!", "How are you?"))
+        assertEquals("你好世界，今天怎么样？", joinMergedSubtitleLines("你好世界，", "今天怎么样？"))
+    }
 }

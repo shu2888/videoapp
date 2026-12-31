@@ -360,19 +360,26 @@ object SubtitleParser {
         return result
     }
 
-    /**
-     * Losslessly updates a single `Dialogue:` line's text field inside an ASS/SSA file while
-     * preserving `[Script Info]`, `[V4+ Styles]`, timestamps, styles, line endings, BOM, and
-     * leading non-karaoke ASS override tags (such as `{\an2}` or `{\fs16}`).
-     *
-     * Returns the updated full ASS/SSA text, or `null` if no matching Dialogue line was found.
-     */
-    fun updateAssDialogueLine(
-        rawContent: String,
-        targetCue: SubtitleCue,
-        newPrimary: String,
-        newSecondary: String
-    ): String? {
+    private data class AssDocumentContext(
+        val hasBom: Boolean,
+        val lineSep: String,
+        val lines: MutableList<String>,
+        val dialogues: List<AssDialogueMeta>
+    )
+
+    private data class AssDialogueMeta(
+        val lineIdx: Int,
+        val startMs: Long,
+        val endMs: Long,
+        val startCol: Int,
+        val endCol: Int,
+        val textCol: Int,
+        val formatColumns: Int,
+        val primary: String,
+        val secondary: String
+    )
+
+    private fun parseAssContext(rawContent: String): AssDocumentContext {
         val hasBom = rawContent.startsWith("\uFEFF")
         val lineSep = if (rawContent.contains("\r\n")) "\r\n" else "\n"
         val normalized = rawContent
@@ -386,18 +393,7 @@ object SubtitleParser {
         var endCol = 2
         var textCol = 9
         var formatColumns = 10
-
-        data class DialogueMeta(
-            val lineIdx: Int,
-            val startMs: Long,
-            val endMs: Long,
-            val textCol: Int,
-            val formatColumns: Int,
-            val primary: String,
-            val secondary: String
-        )
-
-        val candidates = mutableListOf<DialogueMeta>()
+        val dialogues = mutableListOf<AssDialogueMeta>()
 
         lines.forEachIndexed { lineIdx, rawLine ->
             val trimmed = rawLine.trim()
@@ -424,11 +420,13 @@ object SubtitleParser {
                 val endMs = parseAssTime(parts[endCol].trim())
                 if (startMs < 0 || endMs <= startMs) return@forEachIndexed
                 val (p, s) = splitBilingualLines(parts[textCol])
-                candidates.add(
-                    DialogueMeta(
+                dialogues.add(
+                    AssDialogueMeta(
                         lineIdx = lineIdx,
                         startMs = startMs,
                         endMs = endMs,
+                        startCol = startCol,
+                        endCol = endCol,
                         textCol = textCol,
                         formatColumns = formatColumns,
                         primary = p,
@@ -437,38 +435,156 @@ object SubtitleParser {
                 )
             }
         }
+        return AssDocumentContext(hasBom, lineSep, lines, dialogues)
+    }
 
-        val matched = candidates.firstOrNull {
+    private fun findAssDialogueMeta(
+        dialogues: List<AssDialogueMeta>,
+        targetCue: SubtitleCue,
+        excludeLineIdx: Int = -1
+    ): AssDialogueMeta? {
+        val pool = dialogues.filter { it.lineIdx != excludeLineIdx }
+        return pool.firstOrNull {
             targetCue.sourceLineNumber >= 0 &&
                 it.lineIdx == targetCue.sourceLineNumber &&
                 it.startMs == targetCue.startMs &&
                 it.endMs == targetCue.endMs
-        } ?: candidates.firstOrNull {
+        } ?: pool.firstOrNull {
             it.startMs == targetCue.startMs &&
                 it.endMs == targetCue.endMs &&
                 it.primary == targetCue.primaryText &&
                 it.secondary == targetCue.secondaryText
-        } ?: candidates.firstOrNull {
+        } ?: pool.firstOrNull {
             it.startMs == targetCue.startMs && it.endMs == targetCue.endMs
-        } ?: return null
+        }
+    }
 
-        val originalLine = lines[matched.lineIdx]
+    private fun rewriteAssDialogueLine(
+        originalLine: String,
+        meta: AssDialogueMeta,
+        newStartMs: Long,
+        newEndMs: Long,
+        newPrimary: String,
+        newSecondary: String
+    ): String? {
         val colonIdx = originalLine.indexOf(':')
         if (colonIdx < 0) return null
 
-        val headerWithSpaces = originalLine.substring(0, colonIdx + 1)
+        val header = originalLine.substring(0, colonIdx + 1)
         val afterColon = originalLine.substring(colonIdx + 1)
         val leadingSpaces = afterColon.takeWhile { it == ' ' || it == '\t' }
         val payload = afterColon.substring(leadingSpaces.length)
-        val parts = payload.split(",", limit = matched.formatColumns).toMutableList()
-        if (parts.size <= matched.textCol) return null
+        val parts = payload.split(",", limit = meta.formatColumns).toMutableList()
+        if (parts.size <= maxOf(meta.startCol, meta.endCol, meta.textCol)) return null
 
-        val oldRawText = parts[matched.textCol]
-        parts[matched.textCol] = buildUpdatedAssText(oldRawText, newPrimary, newSecondary)
-        lines[matched.lineIdx] = headerWithSpaces + leadingSpaces + parts.joinToString(",")
+        parts[meta.startCol] = formatAssTime(newStartMs)
+        parts[meta.endCol] = formatAssTime(newEndMs)
+        parts[meta.textCol] = buildUpdatedAssText(parts[meta.textCol], newPrimary, newSecondary)
+        return header + leadingSpaces + parts.joinToString(",")
+    }
 
-        val rebuilt = lines.joinToString(lineSep)
-        return if (hasBom) "\uFEFF$rebuilt" else rebuilt
+    private fun rebuildAssContent(ctx: AssDocumentContext): String {
+        val rebuilt = ctx.lines.joinToString(ctx.lineSep)
+        return if (ctx.hasBom) "\uFEFF$rebuilt" else rebuilt
+    }
+
+    /**
+     * Losslessly updates a single `Dialogue:` line's start/end time and text inside an ASS/SSA file
+     * while preserving headers, styles, comments, line endings, BOM, and non-karaoke override tags.
+     */
+    fun updateAssDialogueLine(
+        rawContent: String,
+        targetCue: SubtitleCue,
+        newPrimary: String,
+        newSecondary: String,
+        newStartMs: Long = targetCue.startMs,
+        newEndMs: Long = targetCue.endMs
+    ): String? {
+        val ctx = parseAssContext(rawContent)
+        val matched = findAssDialogueMeta(ctx.dialogues, targetCue) ?: return null
+        val updatedLine = rewriteAssDialogueLine(
+            originalLine = ctx.lines[matched.lineIdx],
+            meta = matched,
+            newStartMs = newStartMs,
+            newEndMs = newEndMs,
+            newPrimary = newPrimary,
+            newSecondary = newSecondary
+        ) ?: return null
+        ctx.lines[matched.lineIdx] = updatedLine
+        return rebuildAssContent(ctx)
+    }
+
+    /**
+     * Losslessly deletes a single `Dialogue:` line from an ASS/SSA file.
+     */
+    fun deleteAssDialogueLine(
+        rawContent: String,
+        targetCue: SubtitleCue
+    ): String? {
+        val ctx = parseAssContext(rawContent)
+        val matched = findAssDialogueMeta(ctx.dialogues, targetCue) ?: return null
+        ctx.lines.removeAt(matched.lineIdx)
+        return rebuildAssContent(ctx)
+    }
+
+    /**
+     * Losslessly splits a single `Dialogue:` line into two consecutive `Dialogue:` lines
+     * inheriting the exact same ASS style, layer, margins, and leading override tags.
+     */
+    fun splitAssDialogueLine(
+        rawContent: String,
+        targetCue: SubtitleCue,
+        firstCue: SubtitleCue,
+        secondCue: SubtitleCue
+    ): String? {
+        val ctx = parseAssContext(rawContent)
+        val matched = findAssDialogueMeta(ctx.dialogues, targetCue) ?: return null
+        val originalLine = ctx.lines[matched.lineIdx]
+        val line1 = rewriteAssDialogueLine(
+            originalLine = originalLine,
+            meta = matched,
+            newStartMs = firstCue.startMs,
+            newEndMs = firstCue.endMs,
+            newPrimary = firstCue.primaryText,
+            newSecondary = firstCue.secondaryText
+        ) ?: return null
+        val line2 = rewriteAssDialogueLine(
+            originalLine = originalLine,
+            meta = matched,
+            newStartMs = secondCue.startMs,
+            newEndMs = secondCue.endMs,
+            newPrimary = secondCue.primaryText,
+            newSecondary = secondCue.secondaryText
+        ) ?: return null
+        ctx.lines[matched.lineIdx] = line1
+        ctx.lines.add(matched.lineIdx + 1, line2)
+        return rebuildAssContent(ctx)
+    }
+
+    /**
+     * Losslessly merges two `Dialogue:` lines into one inside an ASS/SSA file.
+     */
+    fun mergeAssDialogueLines(
+        rawContent: String,
+        firstCue: SubtitleCue,
+        secondCue: SubtitleCue,
+        mergedCue: SubtitleCue
+    ): String? {
+        val ctx = parseAssContext(rawContent)
+        val firstMeta = findAssDialogueMeta(ctx.dialogues, firstCue) ?: return null
+        val secondMeta = findAssDialogueMeta(ctx.dialogues, secondCue, excludeLineIdx = firstMeta.lineIdx)
+            ?: return null
+        val updatedFirstLine = rewriteAssDialogueLine(
+            originalLine = ctx.lines[firstMeta.lineIdx],
+            meta = firstMeta,
+            newStartMs = mergedCue.startMs,
+            newEndMs = mergedCue.endMs,
+            newPrimary = mergedCue.primaryText,
+            newSecondary = mergedCue.secondaryText
+        ) ?: return null
+        ctx.lines[firstMeta.lineIdx] = updatedFirstLine
+        ctx.lines.removeAt(secondMeta.lineIdx)
+        return rebuildAssContent(ctx)
     }
 
     private fun buildUpdatedAssText(
@@ -500,6 +616,18 @@ object SubtitleParser {
             return ""
         }
         return leadingBlock
+    }
+
+    fun formatAssTime(ms: Long): String {
+        val safe = ms.coerceAtLeast(0L)
+        val totalCentis = (safe + 5L) / 10L
+        val centis = totalCentis % 100L
+        val totalSeconds = totalCentis / 100L
+        val seconds = totalSeconds % 60L
+        val totalMinutes = totalSeconds / 60L
+        val minutes = totalMinutes % 60L
+        val hours = totalMinutes / 60L
+        return String.format(java.util.Locale.US, "%d:%02d:%02d.%02d", hours, minutes, seconds, centis)
     }
 
     private fun parseAssTime(text: String): Long {

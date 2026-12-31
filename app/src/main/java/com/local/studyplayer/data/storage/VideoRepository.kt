@@ -265,17 +265,14 @@ class VideoRepository(private val context: Context) {
         }
 
     /**
-     * Attempts to write an edited subtitle back to a writable SAF subtitle document
-     * (supports `.ass` / `.ssa` with full header/style preservation, `.vtt`, and `.srt`).
-     * Returns true if written successfully, false if the URI is read-only or unavailable.
+     * Attempts to write an edited/deleted/split/merged subtitle mutation back to a writable SAF
+     * subtitle document (supports lossless `.ass`/`.ssa`, `.vtt`, and `.srt`).
      */
-    suspend fun writeSubtitleEditToUri(
+    suspend fun writeSubtitleMutationToUri(
         uri: Uri,
         fileName: String,
         updatedCues: List<SubtitleCue>,
-        originalCue: SubtitleCue,
-        newPrimary: String,
-        newSecondary: String
+        mutation: SubtitleFileMutation
     ): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val lower = fileName.lowercase()
@@ -284,12 +281,32 @@ class VideoRepository(private val context: Context) {
                     val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                         ?: return@runCatching false
                     val rawText = SubtitleParser.decodeBytes(rawBytes)
-                    SubtitleParser.updateAssDialogueLine(
-                        rawContent = rawText,
-                        targetCue = originalCue,
-                        newPrimary = newPrimary,
-                        newSecondary = newSecondary
-                    ) ?: return@runCatching false
+                    when (mutation) {
+                        is SubtitleFileMutation.Update -> SubtitleParser.updateAssDialogueLine(
+                            rawContent = rawText,
+                            targetCue = mutation.originalCue,
+                            newPrimary = mutation.updatedCue.primaryText,
+                            newSecondary = mutation.updatedCue.secondaryText,
+                            newStartMs = mutation.updatedCue.startMs,
+                            newEndMs = mutation.updatedCue.endMs
+                        )
+                        is SubtitleFileMutation.Delete -> SubtitleParser.deleteAssDialogueLine(
+                            rawContent = rawText,
+                            targetCue = mutation.deletedCue
+                        )
+                        is SubtitleFileMutation.Split -> SubtitleParser.splitAssDialogueLine(
+                            rawContent = rawText,
+                            targetCue = mutation.originalCue,
+                            firstCue = mutation.firstCue,
+                            secondCue = mutation.secondCue
+                        )
+                        is SubtitleFileMutation.MergeNext -> SubtitleParser.mergeAssDialogueLines(
+                            rawContent = rawText,
+                            firstCue = mutation.firstCue,
+                            secondCue = mutation.secondCue,
+                            mergedCue = mutation.mergedCue
+                        )
+                    } ?: return@runCatching false
                 }
                 lower.endsWith(".vtt") -> SubtitleParser.toVttString(updatedCues)
                 else -> SubtitleParser.toSrtString(updatedCues)
@@ -302,6 +319,28 @@ class VideoRepository(private val context: Context) {
             } ?: false
         }.getOrDefault(false)
     }
+
+    /**
+     * Persists a full edited cue list locally per video so edits, timing changes, deletes,
+     * splits, and merges always persist across restarts even on read-only storage.
+     */
+    suspend fun saveLocalEditedCues(videoId: String, cues: List<SubtitleCue>) =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val dir = java.io.File(context.filesDir, "edited_subtitles").apply { mkdirs() }
+                val file = java.io.File(dir, "${videoId.hashCode()}.json")
+                file.writeText(encodeEditedCuesJson(cues), Charsets.UTF_8)
+            }
+        }
+
+    suspend fun loadLocalEditedCues(videoId: String): List<SubtitleCue>? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val file = java.io.File(java.io.File(context.filesDir, "edited_subtitles"), "${videoId.hashCode()}.json")
+                if (!file.exists()) return@runCatching null
+                decodeEditedCuesJson(file.readText(Charsets.UTF_8))
+            }.getOrNull()
+        }
 
     private fun readSingleSubtitleUri(uri: Uri, fileName: String): List<SubtitleCue> {
         return runCatching {
@@ -325,4 +364,56 @@ class VideoRepository(private val context: Context) {
         val size: Long,
         val lastModified: Long
     )
+}
+
+sealed interface SubtitleFileMutation {
+    data class Update(val originalCue: SubtitleCue, val updatedCue: SubtitleCue) : SubtitleFileMutation
+    data class Delete(val deletedCue: SubtitleCue) : SubtitleFileMutation
+    data class Split(
+        val originalCue: SubtitleCue,
+        val firstCue: SubtitleCue,
+        val secondCue: SubtitleCue
+    ) : SubtitleFileMutation
+    data class MergeNext(
+        val firstCue: SubtitleCue,
+        val secondCue: SubtitleCue,
+        val mergedCue: SubtitleCue
+    ) : SubtitleFileMutation
+}
+
+internal fun encodeEditedCuesJson(cues: List<SubtitleCue>): String {
+    val arr = org.json.JSONArray()
+    cues.forEach { cue ->
+        arr.put(
+            org.json.JSONObject().apply {
+                put("s", cue.startMs)
+                put("e", cue.endMs)
+                put("p", cue.primaryText)
+                put("t", cue.secondaryText)
+                put("l", cue.sourceLineNumber)
+            }
+        )
+    }
+    return arr.toString()
+}
+
+internal fun decodeEditedCuesJson(raw: String): List<SubtitleCue> {
+    val arr = org.json.JSONArray(raw)
+    val result = ArrayList<SubtitleCue>(arr.length())
+    for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val start = obj.optLong("s", 0L)
+        val end = obj.optLong("e", start + 100L)
+        result.add(
+            SubtitleCue(
+                index = result.size,
+                startMs = start,
+                endMs = end.coerceAtLeast(start + 100L),
+                primaryText = obj.optString("p", ""),
+                secondaryText = obj.optString("t", ""),
+                sourceLineNumber = obj.optInt("l", -1)
+            )
+        )
+    }
+    return result
 }

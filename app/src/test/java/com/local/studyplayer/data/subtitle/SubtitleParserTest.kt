@@ -203,4 +203,65 @@ class SubtitleParserTest {
         assertTrue(edited.contains("Dialogue: 0,0:00:01.00,0:00:04.00,EN,,0,0,0,,Original English"))
         assertTrue(edited.contains("Dialogue: 0,0:00:01.00,0:00:04.00,ZH,,0,0,0,,修改后的中文"))
     }
+
+    @Test
+    fun assOperations_updateTimeDeleteSplitAndMerge_preserveStylesAndHeaders() {
+        val ass = """
+            [Script Info]
+            Title: Cafe
+
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: 0,0:00:04.00,0:00:05.80,Default,,0,0,0,,{\an2}Hi, what can I get for you today?\N嗨，今天有什么可以帮您的吗？
+            Dialogue: 0,0:00:06.00,0:00:08.50,Default,,0,0,0,,I'd like a latte, please.\N我想要一杯拿铁。
+        """.trimIndent()
+
+        val cues = SubtitleParser.parseText(ass, "cafe.ass")
+        assertEquals(2, cues.size)
+
+        // 1. Update start & end timestamps + text
+        val updatedTime = SubtitleParser.updateAssDialogueLine(
+            rawContent = ass,
+            targetCue = cues[0],
+            newPrimary = "Hi, what can I get you?",
+            newSecondary = "嗨，请问您想点什么？",
+            newStartMs = 3_900L,
+            newEndMs = 5_900L
+        )!!
+        assertTrue(
+            updatedTime.contains(
+                "Dialogue: 0,0:00:03.90,0:00:05.90,Default,,0,0,0,,{\\an2}Hi, what can I get you?\\N嗨，请问您想点什么？"
+            )
+        )
+
+        // 2. Split cue 0 into two lines preserving style & override tag
+        val firstHalf = cues[0].copy(endMs = 4_900L, primaryText = "Hi,", secondaryText = "嗨，")
+        val secondHalf = cues[0].copy(startMs = 4_900L, primaryText = "what can I get for you today?", secondaryText = "今天有什么可以帮您的吗？")
+        val splitAss = SubtitleParser.splitAssDialogueLine(ass, cues[0], firstHalf, secondHalf)!!
+        val splitCues = SubtitleParser.parseText(splitAss, "cafe.ass")
+        assertEquals(3, splitCues.size)
+        assertEquals(4_900L, splitCues[0].endMs)
+        assertEquals("Hi,", splitCues[0].primaryText)
+        assertEquals(4_900L, splitCues[1].startMs)
+        assertEquals("what can I get for you today?", splitCues[1].primaryText)
+
+        // 3. Merge cue 0 + cue 1 into one line
+        val mergedCue = cues[0].copy(
+            endMs = cues[1].endMs,
+            primaryText = "Hi, what can I get for you today? I'd like a latte, please.",
+            secondaryText = "嗨，今天有什么可以帮您的吗？我想要一杯拿铁。"
+        )
+        val mergedAss = SubtitleParser.mergeAssDialogueLines(ass, cues[0], cues[1], mergedCue)!!
+        val mergedCues = SubtitleParser.parseText(mergedAss, "cafe.ass")
+        assertEquals(1, mergedCues.size)
+        assertEquals(4_000L, mergedCues[0].startMs)
+        assertEquals(8_500L, mergedCues[0].endMs)
+        assertEquals("Hi, what can I get for you today? I'd like a latte, please.", mergedCues[0].primaryText)
+
+        // 4. Delete cue 0
+        val deletedAss = SubtitleParser.deleteAssDialogueLine(ass, cues[0])!!
+        val deletedCues = SubtitleParser.parseText(deletedAss, "cafe.ass")
+        assertEquals(1, deletedCues.size)
+        assertEquals("I'd like a latte, please.", deletedCues[0].primaryText)
+    }
 }

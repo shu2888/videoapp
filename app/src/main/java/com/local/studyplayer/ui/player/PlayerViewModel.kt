@@ -23,6 +23,7 @@ import com.local.studyplayer.data.model.SubtitleDisplayMode
 import com.local.studyplayer.data.model.VideoItem
 import com.local.studyplayer.data.model.WordTiming
 import com.local.studyplayer.data.storage.SubtitleCueEdit
+import com.local.studyplayer.data.storage.SubtitleFileMutation
 import com.local.studyplayer.data.subtitle.BaiduTranslateClient
 import com.local.studyplayer.data.subtitle.SubtitleParser
 import com.local.studyplayer.data.subtitle.WordTimingEngine
@@ -334,8 +335,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (attachment != null) {
                 val rawCues = repository.loadSubtitleCues(attachment)
                 if (rawCues.isNotEmpty() && _uiState.value.video?.id == video.id) {
-                    val savedEdits = prefs.getSubtitleCueEdits(video.id)
-                    val cues = applySubtitleCueEdits(rawCues, savedEdits)
+                    val localEdited = repository.loadLocalEditedCues(video.id)
+                    val cues = if (!localEdited.isNullOrEmpty()) {
+                        localEdited
+                    } else {
+                        applySubtitleCueEdits(rawCues, prefs.getSubtitleCueEdits(video.id))
+                    }
                     if (attachment.secondaryUri == null && isWritableSubtitleFormat(attachment.primaryName)) {
                         activeWritableSubtitleUri = attachment.primaryUri
                         activeWritableSubtitleName = attachment.primaryName
@@ -419,7 +424,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun updateSubtitleCue(cueIndex: Int, newPrimary: String, newSecondary: String) {
+    fun updateSubtitleCue(
+        cueIndex: Int,
+        newStartMs: Long,
+        newEndMs: Long,
+        newPrimary: String,
+        newSecondary: String
+    ) {
         val trimmedPrimary = newPrimary.trim()
         val trimmedSecondary = newSecondary.trim()
         if (trimmedPrimary.isBlank() && trimmedSecondary.isBlank()) {
@@ -429,42 +440,230 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (cueIndex !in state.externalCues.indices) return
 
+        val safeStart = newStartMs.coerceAtLeast(0L)
+        val safeEnd = newEndMs.coerceAtLeast(safeStart + 100L)
         val oldCue = state.externalCues[cueIndex]
-        val primaryChanged = oldCue.primaryText != trimmedPrimary
+        val needsTimingReset = oldCue.primaryText != trimmedPrimary ||
+            oldCue.startMs != safeStart ||
+            oldCue.endMs != safeEnd
         val updatedCue = oldCue.copy(
+            startMs = safeStart,
+            endMs = safeEnd,
             primaryText = trimmedPrimary,
             secondaryText = trimmedSecondary,
-            wordTimings = if (primaryChanged) emptyList() else oldCue.wordTimings
+            wordTimings = if (needsTimingReset) emptyList() else oldCue.wordTimings
         )
         val updatedList = state.externalCues.toMutableList().apply {
             this[cueIndex] = updatedCue
         }
 
+        commitSubtitleMutation(
+            updatedList = updatedList,
+            mutation = SubtitleFileMutation.Update(originalCue = oldCue, updatedCue = updatedCue),
+            syncedMessage = "字幕已保存并同步至原文件",
+            localMessage = "字幕已保存到本地"
+        )
+    }
+
+    fun deleteSubtitleCue(cueIndex: Int) {
+        val state = _uiState.value
+        if (cueIndex !in state.externalCues.indices) return
+        val deletedCue = state.externalCues[cueIndex]
+        val deletedLine = deletedCue.sourceLineNumber
+
+        val updatedList = state.externalCues
+            .filterIndexed { idx, _ -> idx != cueIndex }
+            .mapIndexed { newIdx, cue ->
+                val adjustedLine = if (deletedLine >= 0 && cue.sourceLineNumber > deletedLine) {
+                    cue.sourceLineNumber - 1
+                } else {
+                    cue.sourceLineNumber
+                }
+                cue.copy(index = newIdx, sourceLineNumber = adjustedLine)
+            }
+
+        commitSubtitleMutation(
+            updatedList = updatedList,
+            mutation = SubtitleFileMutation.Delete(deletedCue = deletedCue),
+            syncedMessage = "已删除该条字幕并同步至原文件",
+            localMessage = "已删除该条字幕"
+        )
+    }
+
+    fun splitSubtitleCue(
+        cueIndex: Int,
+        draftStartMs: Long,
+        draftEndMs: Long,
+        draftPrimary: String,
+        draftSecondary: String,
+        primaryCursor: Int? = null,
+        secondaryCursor: Int? = null
+    ) {
+        val state = _uiState.value
+        if (cueIndex !in state.externalCues.indices) return
+        val originalCue = state.externalCues[cueIndex]
+
+        val safeStart = draftStartMs.coerceAtLeast(0L)
+        val safeEnd = draftEndMs.coerceAtLeast(safeStart + 200L)
+        val (p1, p2) = splitTextAtCursorOrMidpoint(draftPrimary.trim(), primaryCursor)
+        val (s1, s2) = splitTextAtCursorOrMidpoint(draftSecondary.trim(), secondaryCursor)
+
+        val totalLen = (p1.length + p2.length).coerceAtLeast(1)
+        val ratio = (p1.length.toFloat() / totalLen.toFloat()).coerceIn(0.2f, 0.8f)
+        val splitMs = (safeStart + ((safeEnd - safeStart) * ratio).toLong())
+            .coerceIn(safeStart + 100L, safeEnd - 100L)
+
+        val baseLine = originalCue.sourceLineNumber
+        val firstCue = SubtitleCue(
+            index = cueIndex,
+            startMs = safeStart,
+            endMs = splitMs,
+            primaryText = p1,
+            secondaryText = s1,
+            wordTimings = emptyList(),
+            sourceLineNumber = baseLine
+        )
+        val secondCue = SubtitleCue(
+            index = cueIndex + 1,
+            startMs = splitMs,
+            endMs = safeEnd,
+            primaryText = p2,
+            secondaryText = s2,
+            wordTimings = emptyList(),
+            sourceLineNumber = if (baseLine >= 0) baseLine + 1 else -1
+        )
+
+        val updatedList = buildList(state.externalCues.size + 1) {
+            state.externalCues.forEachIndexed { idx, cue ->
+                if (idx == cueIndex) {
+                    add(firstCue)
+                    add(secondCue)
+                } else {
+                    val shiftedLine = if (baseLine >= 0 && cue.sourceLineNumber > baseLine) {
+                        cue.sourceLineNumber + 1
+                    } else {
+                        cue.sourceLineNumber
+                    }
+                    add(cue.copy(sourceLineNumber = shiftedLine))
+                }
+            }
+        }.mapIndexed { newIdx, cue -> cue.copy(index = newIdx) }
+
+        commitSubtitleMutation(
+            updatedList = updatedList,
+            mutation = SubtitleFileMutation.Split(
+                originalCue = originalCue,
+                firstCue = firstCue,
+                secondCue = secondCue
+            ),
+            syncedMessage = "已拆分为两条字幕并同步至原文件",
+            localMessage = "已拆分为两条字幕"
+        )
+    }
+
+    fun mergeSubtitleCueWithNext(
+        cueIndex: Int,
+        draftStartMs: Long,
+        draftEndMs: Long,
+        draftPrimary: String,
+        draftSecondary: String
+    ) {
+        val state = _uiState.value
+        if (cueIndex !in state.externalCues.indices || cueIndex + 1 !in state.externalCues.indices) {
+            showMessage("已经是最后一条字幕，无法合并下一条")
+            return
+        }
+        val firstOrig = state.externalCues[cueIndex]
+        val secondOrig = state.externalCues[cueIndex + 1]
+        val removedLine = secondOrig.sourceLineNumber
+
+        val mergedStart = draftStartMs.coerceAtLeast(0L)
+        val mergedEnd = maxOf(draftEndMs, secondOrig.endMs).coerceAtLeast(mergedStart + 100L)
+        val mergedPrimary = joinMergedSubtitleLines(draftPrimary.trim(), secondOrig.primaryText.trim())
+        val mergedSecondary = joinMergedSubtitleLines(draftSecondary.trim(), secondOrig.secondaryText.trim())
+
+        val firstLineAdjusted = if (removedLine >= 0 && firstOrig.sourceLineNumber > removedLine) {
+            firstOrig.sourceLineNumber - 1
+        } else {
+            firstOrig.sourceLineNumber
+        }
+        val mergedCue = SubtitleCue(
+            index = cueIndex,
+            startMs = mergedStart,
+            endMs = mergedEnd,
+            primaryText = mergedPrimary,
+            secondaryText = mergedSecondary,
+            wordTimings = emptyList(),
+            sourceLineNumber = firstLineAdjusted
+        )
+
+        val updatedList = buildList(state.externalCues.size - 1) {
+            state.externalCues.forEachIndexed { idx, cue ->
+                when (idx) {
+                    cueIndex -> add(mergedCue)
+                    cueIndex + 1 -> Unit // merged into cueIndex
+                    else -> {
+                        val shiftedLine = if (removedLine >= 0 && cue.sourceLineNumber > removedLine) {
+                            cue.sourceLineNumber - 1
+                        } else {
+                            cue.sourceLineNumber
+                        }
+                        add(cue.copy(sourceLineNumber = shiftedLine))
+                    }
+                }
+            }
+        }.mapIndexed { newIdx, cue -> cue.copy(index = newIdx) }
+
+        commitSubtitleMutation(
+            updatedList = updatedList,
+            mutation = SubtitleFileMutation.MergeNext(
+                firstCue = firstOrig,
+                secondCue = secondOrig,
+                mergedCue = mergedCue
+            ),
+            syncedMessage = "已合并下一条字幕并同步至原文件",
+            localMessage = "已合并下一条字幕"
+        )
+    }
+
+    private fun commitSubtitleMutation(
+        updatedList: List<SubtitleCue>,
+        mutation: SubtitleFileMutation,
+        syncedMessage: String,
+        localMessage: String
+    ) {
         cachedWordCue = null
         cachedWordTimings = emptyList()
-        _uiState.update { it.copy(externalCues = updatedList) }
-
-        val videoId = state.video?.id
-        if (videoId != null) {
-            prefs.saveSubtitleCueEdit(videoId, cueIndex, trimmedPrimary, trimmedSecondary)
+        pinnedPausedCueIndex = -1
+        _uiState.update { current ->
+            val clampedLastValid = current.lastValidCueIndex.coerceIn(-1, updatedList.lastIndex)
+            val clampedActive = current.activeCueIndex.coerceIn(-1, updatedList.lastIndex)
+            current.copy(
+                externalCues = updatedList,
+                activeCueIndex = clampedActive,
+                lastValidCueIndex = clampedLastValid,
+                activeWordIndex = -1
+            )
         }
 
+        val videoId = _uiState.value.video?.id
         val targetUri = activeWritableSubtitleUri
         val targetName = activeWritableSubtitleName
-        if (targetUri != null && targetName.isNotBlank()) {
-            viewModelScope.launch {
-                val syncedToFile = repository.writeSubtitleEditToUri(
+        viewModelScope.launch {
+            if (videoId != null) {
+                repository.saveLocalEditedCues(videoId, updatedList)
+            }
+            if (targetUri != null && targetName.isNotBlank()) {
+                val synced = repository.writeSubtitleMutationToUri(
                     uri = targetUri,
                     fileName = targetName,
                     updatedCues = updatedList,
-                    originalCue = oldCue,
-                    newPrimary = trimmedPrimary,
-                    newSecondary = trimmedSecondary
+                    mutation = mutation
                 )
-                showMessage(if (syncedToFile) "字幕已修改并同步保存至原文件" else "字幕已修改并保存到本地")
+                showMessage(if (synced) syncedMessage else localMessage)
+            } else {
+                showMessage(localMessage)
             }
-        } else {
-            showMessage("字幕已修改并保存到本地")
         }
     }
 
@@ -1354,4 +1553,54 @@ internal fun applySubtitleCueEdits(
             wordTimings = if (primaryChanged) emptyList() else cue.wordTimings
         )
     }
+}
+
+internal fun splitTextAtCursorOrMidpoint(text: String, cursor: Int?): Pair<String, String> {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return "" to ""
+    if (trimmed.length == 1) return trimmed to ""
+
+    if (cursor != null && cursor in 1 until trimmed.length) {
+        val left = trimmed.substring(0, cursor).trim()
+        val right = trimmed.substring(cursor).trim()
+        if (left.isNotEmpty() && right.isNotEmpty()) {
+            return left to right
+        }
+    }
+
+    val mid = trimmed.length / 2
+    val punctChars = setOf(',', '.', '?', '!', ';', '，', '。', '？', '！', '；', '、')
+
+    // Prefer splitting right after punctuation near the middle
+    val bestPunct = (1 until trimmed.lastIndex)
+        .filter { trimmed[it] in punctChars }
+        .minByOrNull { kotlin.math.abs(it - mid) }
+    if (bestPunct != null && kotlin.math.abs(bestPunct - mid) <= (trimmed.length / 3).coerceAtLeast(3)) {
+        val left = trimmed.substring(0, bestPunct + 1).trim()
+        val right = trimmed.substring(bestPunct + 1).trim()
+        if (left.isNotEmpty() && right.isNotEmpty()) return left to right
+    }
+
+    // Next prefer splitting at whitespace near the middle (ideal for English)
+    val bestSpace = (1 until trimmed.lastIndex)
+        .filter { trimmed[it].isWhitespace() }
+        .minByOrNull { kotlin.math.abs(it - mid) }
+    if (bestSpace != null) {
+        val left = trimmed.substring(0, bestSpace).trim()
+        val right = trimmed.substring(bestSpace + 1).trim()
+        if (left.isNotEmpty() && right.isNotEmpty()) return left to right
+    }
+
+    // Fallback: exact midpoint (ideal for continuous CJK without punctuation)
+    return trimmed.substring(0, mid).trim() to trimmed.substring(mid).trim()
+}
+
+internal fun joinMergedSubtitleLines(first: String, second: String): String {
+    val a = first.trim()
+    val b = second.trim()
+    if (a.isEmpty()) return b
+    if (b.isEmpty()) return a
+    val lastIsCjk = a.last().code in 0x3000..0x9FFF || a.last().code in 0xFF00..0xFFEF
+    val firstIsCjk = b.first().code in 0x3000..0x9FFF || b.first().code in 0xFF00..0xFFEF
+    return if (lastIsCjk && firstIsCjk) "$a$b" else "$a $b"
 }
