@@ -1,6 +1,9 @@
 package com.local.studyplayer.ui.player
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -91,5 +94,50 @@ class TranscriptWordTokenizerTest {
         toolbar.hideAfterAction()
         nowMs += 10L
         assertFalse(toolbar.consumeSelectionIfActiveOrJustDismissed())
+    }
+
+    @Test
+    fun computeSelectionToolbarOffset_placesDirectlyAboveSelectedTextAndClampsEdges() {
+        val containerSize = IntSize(width = 1080, height = 2200)
+        val toolbarSize = IntSize(width = 500, height = 100)
+
+        // Centered selection in middle of screen -> centered above selection top
+        val midOffset = computeSelectionToolbarOffset(
+            anchorRectInRoot = Rect(left = 300f, top = 900f, right = 700f, bottom = 960f),
+            containerOriginInRoot = Offset.Zero,
+            containerSize = containerSize,
+            toolbarSize = toolbarSize,
+            topSafeInsetPx = 80,
+            horizontalMarginPx = 24,
+            gapAbovePx = 20,
+            gapBelowPx = 60
+        )
+        assertEquals(IntOffset(250, 780), midOffset)
+
+        // Near left edge -> clamps x to horizontalMarginPx
+        val leftOffset = computeSelectionToolbarOffset(
+            anchorRectInRoot = Rect(left = 10f, top = 900f, right = 90f, bottom = 960f),
+            containerOriginInRoot = Offset.Zero,
+            containerSize = containerSize,
+            toolbarSize = toolbarSize,
+            topSafeInsetPx = 80,
+            horizontalMarginPx = 24,
+            gapAbovePx = 20,
+            gapBelowPx = 60
+        )
+        assertEquals(IntOffset(24, 780), leftOffset)
+
+        // Near top edge with no room above -> falls back cleanly below selection
+        val topOffset = computeSelectionToolbarOffset(
+            anchorRectInRoot = Rect(left = 400f, top = 120f, right = 600f, bottom = 180f),
+            containerOriginInRoot = Offset.Zero,
+            containerSize = containerSize,
+            toolbarSize = toolbarSize,
+            topSafeInsetPx = 80,
+            horizontalMarginPx = 24,
+            gapAbovePx = 20,
+            gapBelowPx = 60
+        )
+        assertEquals(IntOffset(250, 240), topOffset)
     }
 }

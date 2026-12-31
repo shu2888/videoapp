@@ -24,12 +24,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,9 +74,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.text.SpanStyle
@@ -83,6 +87,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -279,12 +284,24 @@ fun PlayerScreen(
     // Determine currently displayed primary & secondary bilingual lines
     val (displayPrimary, displaySecondary) = resolveSubtitleTexts(uiState)
 
+    val density = LocalDensity.current
+    val statusBarTopPx = if (isFullscreen) 0 else WindowInsets.statusBars.getTop(density)
+    var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var rootSizePx by remember { mutableStateOf(IntSize.Zero) }
+
     CompositionLocalProvider(
         LocalTextToolbar provides selectionToolbar,
         LocalClipboardManager provides clipboardProxy,
         LocalTextSelectionColors provides selectionColors
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    rootOriginInRoot = coords.positionInRoot()
+                    rootSizePx = coords.size
+                }
+        ) {
             if (isFullscreen) {
                 FullscreenPlayerLayout(
                     viewModel = viewModel,
@@ -334,27 +351,20 @@ fun PlayerScreen(
                 )
             }
 
-            // Floating top selection toolbar when paused subtitle text is selected: 复制 | 全选 | 百度翻译
+            // Floating selection toolbar anchored directly above the selected text: 复制 | 全选 | 百度翻译
             SubtitleSelectionTopActionBar(
                 toolbar = selectionToolbar,
                 clipboardProxy = clipboardProxy,
+                containerOriginInRoot = rootOriginInRoot,
+                containerSize = rootSizePx,
+                topSafeInsetPx = statusBarTopPx,
                 onCopied = { viewModel.showMessage("已复制选中字幕") },
                 onAlreadyAllSelected = { viewModel.showMessage("已全选当前字幕") },
                 onTranslateSelected = { selectedText ->
                     viewModel.translateSelectedSubtitleText(selectedText)
                     showTranslateSheet = true
                 },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .then(
-                        if (isFullscreen) {
-                            Modifier.padding(top = 12.dp)
-                        } else {
-                            Modifier
-                                .statusBarsPadding()
-                                .padding(top = 8.dp)
-                        }
-                    )
+                modifier = Modifier.align(Alignment.TopStart)
             )
         }
     }

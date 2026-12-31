@@ -4,8 +4,7 @@ import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,17 +31,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.local.studyplayer.ui.theme.AppColors
+import kotlin.math.roundToInt
 
 /**
  * Clipboard proxy that lets our custom "百度翻译" selection action capture the exact
@@ -65,12 +70,15 @@ internal class SelectionCaptureClipboardManager(
 
 /**
  * Custom Compose TextToolbar that suppresses the default system floating menu and drives
- * a clean top action bar with: 复制 | 全选 | 百度翻译.
+ * a floating action bar anchored right above the selected text: 复制 | 全选 | 百度翻译.
  */
 internal class SubtitleSelectionToolbar(
     private val clockMs: () -> Long = { SystemClock.uptimeMillis() }
 ) : TextToolbar {
     var isVisible by mutableStateOf(false)
+        private set
+
+    var anchorRect by mutableStateOf(Rect.Zero)
         private set
 
     var onCopyAction by mutableStateOf<(() -> Unit)?>(null)
@@ -92,6 +100,7 @@ internal class SubtitleSelectionToolbar(
         onSelectAllRequested: (() -> Unit)?
     ) {
         lastImplicitDismissAtMs = 0L
+        anchorRect = rect
         onCopyAction = onCopyRequested
         onSelectAllAction = onSelectAllRequested
         isVisible = onCopyRequested != null || onSelectAllRequested != null
@@ -133,23 +142,104 @@ internal class SubtitleSelectionToolbar(
 }
 
 /**
- * Floating top action bar shown whenever subtitle text is selected while paused.
+ * Computes the local pixel offset to place the selection action bar directly above the selected
+ * text ([anchorRectInRoot]), horizontally centered on the selection and clamped within the
+ * container bounds. Falls back cleanly below the selection only if there is no room above.
+ */
+internal fun computeSelectionToolbarOffset(
+    anchorRectInRoot: Rect,
+    containerOriginInRoot: Offset,
+    containerSize: IntSize,
+    toolbarSize: IntSize,
+    topSafeInsetPx: Int,
+    horizontalMarginPx: Int,
+    gapAbovePx: Int,
+    gapBelowPx: Int
+): IntOffset {
+    val localLeft = anchorRectInRoot.left - containerOriginInRoot.x
+    val localRight = anchorRectInRoot.right - containerOriginInRoot.x
+    val localTop = anchorRectInRoot.top - containerOriginInRoot.y
+    val localBottom = anchorRectInRoot.bottom - containerOriginInRoot.y
+
+    val hasValidContainer = containerSize.width > 0 && containerSize.height > 0
+    val hasValidAnchor = anchorRectInRoot != Rect.Zero
+
+    val minY = topSafeInsetPx + gapAbovePx
+    if (!hasValidAnchor) {
+        val fallbackX = if (hasValidContainer) {
+            ((containerSize.width - toolbarSize.width) / 2).coerceAtLeast(horizontalMarginPx)
+        } else {
+            horizontalMarginPx
+        }
+        return IntOffset(fallbackX, minY)
+    }
+
+    val centerX = ((localLeft + localRight) / 2f).roundToInt()
+    val rawX = centerX - toolbarSize.width / 2
+    val clampedX = if (hasValidContainer) {
+        val maxX = (containerSize.width - toolbarSize.width - horizontalMarginPx).coerceAtLeast(horizontalMarginPx)
+        rawX.coerceIn(horizontalMarginPx, maxX)
+    } else {
+        rawX.coerceAtLeast(horizontalMarginPx)
+    }
+
+    val preferredAboveY = localTop.roundToInt() - toolbarSize.height - gapAbovePx
+    val clampedY = if (preferredAboveY >= minY) {
+        preferredAboveY
+    } else {
+        val belowY = localBottom.roundToInt() + gapBelowPx
+        if (hasValidContainer) {
+            val maxY = (containerSize.height - toolbarSize.height - horizontalMarginPx).coerceAtLeast(minY)
+            belowY.coerceIn(minY, maxY)
+        } else {
+            belowY.coerceAtLeast(minY)
+        }
+    }
+
+    return IntOffset(clampedX, clampedY)
+}
+
+/**
+ * Floating action bar anchored directly above the currently selected subtitle text.
  * Displays: 复制 | 全选 | 百度翻译.
  */
 @Composable
 internal fun SubtitleSelectionTopActionBar(
     toolbar: SubtitleSelectionToolbar,
     clipboardProxy: SelectionCaptureClipboardManager,
+    containerOriginInRoot: Offset,
+    containerSize: IntSize,
+    topSafeInsetPx: Int,
     onCopied: () -> Unit,
     onAlreadyAllSelected: () -> Unit,
     onTranslateSelected: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val density = LocalDensity.current
+    val horizontalMarginPx = with(density) { 12.dp.roundToPx() }
+    val gapAbovePx = with(density) { 10.dp.roundToPx() }
+    val gapBelowPx = with(density) { 28.dp.roundToPx() }
+
     AnimatedVisibility(
         visible = toolbar.isVisible,
-        enter = fadeIn() + slideInVertically { -it / 2 },
-        exit = fadeOut() + slideOutVertically { -it / 2 },
-        modifier = modifier
+        enter = fadeIn() + scaleIn(initialScale = 0.94f),
+        exit = fadeOut(),
+        modifier = modifier.layout { measurable, constraints ->
+            val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+            val pos = computeSelectionToolbarOffset(
+                anchorRectInRoot = toolbar.anchorRect,
+                containerOriginInRoot = containerOriginInRoot,
+                containerSize = containerSize,
+                toolbarSize = IntSize(placeable.width, placeable.height),
+                topSafeInsetPx = topSafeInsetPx,
+                horizontalMarginPx = horizontalMarginPx,
+                gapAbovePx = gapAbovePx,
+                gapBelowPx = gapBelowPx
+            )
+            layout(placeable.width, placeable.height) {
+                placeable.place(pos.x, pos.y)
+            }
+        }
     ) {
         Row(
             modifier = Modifier
