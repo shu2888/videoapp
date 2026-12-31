@@ -313,13 +313,13 @@ object SubtitleParser {
         var textCol = 9
         var formatColumns = 10
 
-        for (rawLine in content.lines()) {
+        content.lines().forEachIndexed { lineIdx, rawLine ->
             val line = rawLine.trim()
             if (line.startsWith("[") && line.endsWith("]")) {
                 inEvents = line.equals("[Events]", ignoreCase = true)
-                continue
+                return@forEachIndexed
             }
-            if (!inEvents) continue
+            if (!inEvents) return@forEachIndexed
 
             if (line.startsWith("Format:", ignoreCase = true)) {
                 val cols = line.substringAfter(":").split(",").map { it.trim().lowercase() }
@@ -327,17 +327,17 @@ object SubtitleParser {
                 cols.indexOf("start").takeIf { it >= 0 }?.let { startCol = it }
                 cols.indexOf("end").takeIf { it >= 0 }?.let { endCol = it }
                 cols.indexOf("text").takeIf { it >= 0 }?.let { textCol = it }
-                continue
+                return@forEachIndexed
             }
 
             if (line.startsWith("Dialogue:", ignoreCase = true)) {
                 val payload = line.substringAfter(":").trimStart()
                 val parts = payload.split(",", limit = formatColumns)
-                if (parts.size <= maxOf(startCol, endCol, textCol)) continue
+                if (parts.size <= maxOf(startCol, endCol, textCol)) return@forEachIndexed
 
                 val startMs = parseAssTime(parts[startCol].trim())
                 val endMs = parseAssTime(parts[endCol].trim())
-                if (startMs < 0 || endMs <= startMs) continue
+                if (startMs < 0 || endMs <= startMs) return@forEachIndexed
 
                 val rawText = parts[textCol]
                 val (primary, secondary) = splitBilingualLines(rawText)
@@ -350,13 +350,156 @@ object SubtitleParser {
                             endMs = endMs,
                             primaryText = primary,
                             secondaryText = secondary,
-                            wordTimings = wordTimings
+                            wordTimings = wordTimings,
+                            sourceLineNumber = lineIdx
                         )
                     )
                 }
             }
         }
         return result
+    }
+
+    /**
+     * Losslessly updates a single `Dialogue:` line's text field inside an ASS/SSA file while
+     * preserving `[Script Info]`, `[V4+ Styles]`, timestamps, styles, line endings, BOM, and
+     * leading non-karaoke ASS override tags (such as `{\an2}` or `{\fs16}`).
+     *
+     * Returns the updated full ASS/SSA text, or `null` if no matching Dialogue line was found.
+     */
+    fun updateAssDialogueLine(
+        rawContent: String,
+        targetCue: SubtitleCue,
+        newPrimary: String,
+        newSecondary: String
+    ): String? {
+        val hasBom = rawContent.startsWith("\uFEFF")
+        val lineSep = if (rawContent.contains("\r\n")) "\r\n" else "\n"
+        val normalized = rawContent
+            .removePrefix("\uFEFF")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+        val lines = normalized.split("\n").toMutableList()
+
+        var inEvents = false
+        var startCol = 1
+        var endCol = 2
+        var textCol = 9
+        var formatColumns = 10
+
+        data class DialogueMeta(
+            val lineIdx: Int,
+            val startMs: Long,
+            val endMs: Long,
+            val textCol: Int,
+            val formatColumns: Int,
+            val primary: String,
+            val secondary: String
+        )
+
+        val candidates = mutableListOf<DialogueMeta>()
+
+        lines.forEachIndexed { lineIdx, rawLine ->
+            val trimmed = rawLine.trim()
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                inEvents = trimmed.equals("[Events]", ignoreCase = true)
+                return@forEachIndexed
+            }
+            if (!inEvents) return@forEachIndexed
+
+            if (trimmed.startsWith("Format:", ignoreCase = true)) {
+                val cols = trimmed.substringAfter(":").split(",").map { it.trim().lowercase() }
+                formatColumns = cols.size
+                cols.indexOf("start").takeIf { it >= 0 }?.let { startCol = it }
+                cols.indexOf("end").takeIf { it >= 0 }?.let { endCol = it }
+                cols.indexOf("text").takeIf { it >= 0 }?.let { textCol = it }
+                return@forEachIndexed
+            }
+
+            if (trimmed.startsWith("Dialogue:", ignoreCase = true)) {
+                val payload = trimmed.substringAfter(":").trimStart()
+                val parts = payload.split(",", limit = formatColumns)
+                if (parts.size <= maxOf(startCol, endCol, textCol)) return@forEachIndexed
+                val startMs = parseAssTime(parts[startCol].trim())
+                val endMs = parseAssTime(parts[endCol].trim())
+                if (startMs < 0 || endMs <= startMs) return@forEachIndexed
+                val (p, s) = splitBilingualLines(parts[textCol])
+                candidates.add(
+                    DialogueMeta(
+                        lineIdx = lineIdx,
+                        startMs = startMs,
+                        endMs = endMs,
+                        textCol = textCol,
+                        formatColumns = formatColumns,
+                        primary = p,
+                        secondary = s
+                    )
+                )
+            }
+        }
+
+        val matched = candidates.firstOrNull {
+            targetCue.sourceLineNumber >= 0 &&
+                it.lineIdx == targetCue.sourceLineNumber &&
+                it.startMs == targetCue.startMs &&
+                it.endMs == targetCue.endMs
+        } ?: candidates.firstOrNull {
+            it.startMs == targetCue.startMs &&
+                it.endMs == targetCue.endMs &&
+                it.primary == targetCue.primaryText &&
+                it.secondary == targetCue.secondaryText
+        } ?: candidates.firstOrNull {
+            it.startMs == targetCue.startMs && it.endMs == targetCue.endMs
+        } ?: return null
+
+        val originalLine = lines[matched.lineIdx]
+        val colonIdx = originalLine.indexOf(':')
+        if (colonIdx < 0) return null
+
+        val headerWithSpaces = originalLine.substring(0, colonIdx + 1)
+        val afterColon = originalLine.substring(colonIdx + 1)
+        val leadingSpaces = afterColon.takeWhile { it == ' ' || it == '\t' }
+        val payload = afterColon.substring(leadingSpaces.length)
+        val parts = payload.split(",", limit = matched.formatColumns).toMutableList()
+        if (parts.size <= matched.textCol) return null
+
+        val oldRawText = parts[matched.textCol]
+        parts[matched.textCol] = buildUpdatedAssText(oldRawText, newPrimary, newSecondary)
+        lines[matched.lineIdx] = headerWithSpaces + leadingSpaces + parts.joinToString(",")
+
+        val rebuilt = lines.joinToString(lineSep)
+        return if (hasBom) "\uFEFF$rebuilt" else rebuilt
+    }
+
+    private fun buildUpdatedAssText(
+        oldRawText: String,
+        newPrimary: String,
+        newSecondary: String
+    ): String {
+        val rawSegments = oldRawText.split(Regex("""\\[Nn]"""))
+        val primaryStylePrefix = extractLeadingNonKaraokeTags(rawSegments.getOrNull(0).orEmpty())
+        val secondaryStylePrefix = extractLeadingNonKaraokeTags(rawSegments.getOrNull(1).orEmpty())
+
+        val cleanPrimary = newPrimary.trim().replace("\r\n", "\n").replace("\n", "\\N")
+        val cleanSecondary = newSecondary.trim().replace("\r\n", "\n").replace("\n", "\\N")
+
+        return when {
+            cleanPrimary.isNotBlank() && cleanSecondary.isNotBlank() ->
+                "$primaryStylePrefix$cleanPrimary\\N$secondaryStylePrefix$cleanSecondary"
+            cleanPrimary.isNotBlank() ->
+                "$primaryStylePrefix$cleanPrimary"
+            else ->
+                "$primaryStylePrefix$cleanSecondary"
+        }
+    }
+
+    private fun extractLeadingNonKaraokeTags(segment: String): String {
+        val leadingBlock = Regex("""^(\{[^}]*\})+""").find(segment)?.value ?: return ""
+        // Drop karaoke timing tags ({\k..}, {\kf..}, {\ko..}) when text is edited so stale timings don't corrupt display
+        if (Regex("""\{\\[kK][fo]?\d+""").containsMatchIn(leadingBlock)) {
+            return ""
+        }
+        return leadingBlock
     }
 
     private fun parseAssTime(text: String): Long {
@@ -402,6 +545,24 @@ object SubtitleParser {
         return sb.toString()
     }
 
+    fun toVttString(cues: List<SubtitleCue>): String {
+        val sb = StringBuilder("WEBVTT\n\n")
+        cues.forEach { cue ->
+            sb.append(formatVttTime(cue.startMs))
+                .append(" --> ")
+                .append(formatVttTime(cue.endMs))
+                .append('\n')
+            if (cue.primaryText.isNotBlank()) {
+                sb.append(cue.primaryText.trim()).append('\n')
+            }
+            if (cue.secondaryText.isNotBlank()) {
+                sb.append(cue.secondaryText.trim()).append('\n')
+            }
+            sb.append('\n')
+        }
+        return sb.toString()
+    }
+
     private fun formatSrtTime(ms: Long): String {
         val safe = ms.coerceAtLeast(0L)
         val hours = safe / 3_600_000L
@@ -409,5 +570,14 @@ object SubtitleParser {
         val seconds = (safe % 60_000L) / 1000L
         val millis = safe % 1000L
         return String.format(java.util.Locale.US, "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
+    }
+
+    private fun formatVttTime(ms: Long): String {
+        val safe = ms.coerceAtLeast(0L)
+        val hours = safe / 3_600_000L
+        val minutes = (safe % 3_600_000L) / 60_000L
+        val seconds = (safe % 60_000L) / 1000L
+        val millis = safe % 1000L
+        return String.format(java.util.Locale.US, "%02d:%02d:%02d.%03d", hours, minutes, seconds, millis)
     }
 }

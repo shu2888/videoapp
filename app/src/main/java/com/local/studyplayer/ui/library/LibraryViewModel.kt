@@ -99,12 +99,21 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onSafTreePicked(treeUri: Uri) {
-        // Persist read permission so folder stays accessible after app restart
-        runCatching {
+        // Persist read+write permission so folder stays accessible and subtitle edits can sync back to disk
+        val tookReadWrite = runCatching {
             app.contentResolver.takePersistableUriPermission(
                 treeUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
+            true
+        }.getOrDefault(false)
+        if (!tookReadWrite) {
+            runCatching {
+                app.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
         }
         val displayName = repository.resolveTreeDisplayName(treeUri)
         val entry = SavedSafFolder(

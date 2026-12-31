@@ -162,8 +162,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var cachedWordCue: SubtitleCue? = null
     private var cachedWordTimings: List<WordTiming> = emptyList()
 
-    // Single .srt URI if loaded from a writable SAF file (used to sync subtitle edits back to disk)
-    private var activeWritableSrtUri: Uri? = null
+    // Single subtitle file URI & name if loaded from a writable SAF file (supports .ass/.ssa/.vtt/.srt sync)
+    private var activeWritableSubtitleUri: Uri? = null
+    private var activeWritableSubtitleName: String = ""
 
     // One-shot clip playback boundary (used by Replay / Prev / Next sentence & Shadowing "听原音")
     private var singleClipStartMs: Long = 0L
@@ -322,7 +323,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         exoPlayer.playWhenReady = true
 
-        activeWritableSrtUri = null
+        activeWritableSubtitleUri = null
+        activeWritableSubtitleName = ""
         cachedWordCue = null
         cachedWordTimings = emptyList()
 
@@ -334,19 +336,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 if (rawCues.isNotEmpty() && _uiState.value.video?.id == video.id) {
                     val savedEdits = prefs.getSubtitleCueEdits(video.id)
                     val cues = applySubtitleCueEdits(rawCues, savedEdits)
-                    activeWritableSrtUri = if (
-                        attachment.secondaryUri == null &&
-                        attachment.primaryName.endsWith(".srt", ignoreCase = true)
-                    ) {
-                        attachment.primaryUri
+                    if (attachment.secondaryUri == null && isWritableSubtitleFormat(attachment.primaryName)) {
+                        activeWritableSubtitleUri = attachment.primaryUri
+                        activeWritableSubtitleName = attachment.primaryName
                     } else {
-                        null
+                        activeWritableSubtitleUri = null
+                        activeWritableSubtitleName = ""
                     }
                     val label = if (attachment.secondaryName != null) "双外挂字幕" else attachment.primaryName
                     _uiState.update { it.copy(externalCues = cues, subtitleSourceLabel = label) }
                 }
             }
         }
+    }
+
+    private fun isWritableSubtitleFormat(fileName: String): Boolean {
+        val lower = fileName.lowercase()
+        return lower.endsWith(".ass") ||
+            lower.endsWith(".ssa") ||
+            lower.endsWith(".srt") ||
+            lower.endsWith(".vtt")
     }
 
     fun playNextInPlaylist() {
@@ -381,7 +390,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     rawCues
                 }
-                activeWritableSrtUri = if (fileName.endsWith(".srt", ignoreCase = true)) uri else null
+                if (isWritableSubtitleFormat(fileName)) {
+                    activeWritableSubtitleUri = uri
+                    activeWritableSubtitleName = fileName
+                } else {
+                    activeWritableSubtitleUri = null
+                    activeWritableSubtitleName = ""
+                }
                 cachedWordCue = null
                 cachedWordTimings = emptyList()
                 _uiState.update {
@@ -434,10 +449,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             prefs.saveSubtitleCueEdit(videoId, cueIndex, trimmedPrimary, trimmedSecondary)
         }
 
-        val targetUri = activeWritableSrtUri
-        if (targetUri != null) {
+        val targetUri = activeWritableSubtitleUri
+        val targetName = activeWritableSubtitleName
+        if (targetUri != null && targetName.isNotBlank()) {
             viewModelScope.launch {
-                val syncedToFile = repository.writeSrtToUri(targetUri, updatedList)
+                val syncedToFile = repository.writeSubtitleEditToUri(
+                    uri = targetUri,
+                    fileName = targetName,
+                    updatedCues = updatedList,
+                    originalCue = oldCue,
+                    newPrimary = trimmedPrimary,
+                    newSecondary = trimmedSecondary
+                )
                 showMessage(if (syncedToFile) "字幕已修改并同步保存至原文件" else "字幕已修改并保存到本地")
             }
         } else {
@@ -460,7 +483,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             TrackSelectionOverride(group.mediaTrackGroup, listOf(track.trackIndex))
         )
         exoPlayer.trackSelectionParameters = builder.build()
-        activeWritableSrtUri = null
+        activeWritableSubtitleUri = null
+        activeWritableSubtitleName = ""
         // Clear external cues if user explicitly switches to an embedded track
         _uiState.update {
             it.copy(

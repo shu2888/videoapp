@@ -125,4 +125,82 @@ class SubtitleParserTest {
         assertTrue(decoded.contains("打扰一下"))
         assertEquals(original, decoded)
     }
+
+    @Test
+    fun updateAssDialogueLine_preservesHeadersStylesAndOverrideTags() {
+        val ass = """
+            [Script Info]
+            Title: Slow English Story
+            ScriptType: v4.00+
+
+            [V4+ Styles]
+            Format: Name, Fontname, Fontsize
+            Style: Default,Arial,20
+
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: 0,0:00:01.00,0:00:04.20,Default,,0,0,0,,{\an2}Hello world!\N{\fs16}旧中文
+            Dialogue: 0,0:00:05.00,0:00:08.00,Default,,0,0,0,,{\k40}Second {\k50}line\N第二句
+        """.trimIndent()
+
+        val cues = SubtitleParser.parseText(ass, "story.ass")
+        assertEquals(2, cues.size)
+
+        // Edit cue 0 (bilingual with non-karaoke style tags)
+        val edited1 = SubtitleParser.updateAssDialogueLine(
+            rawContent = ass,
+            targetCue = cues[0],
+            newPrimary = "Hello everyone, welcome!",
+            newSecondary = "大家好，欢迎！"
+        )!!
+        assertTrue(edited1.contains("[Script Info]"))
+        assertTrue(edited1.contains("Style: Default,Arial,20"))
+        assertTrue(
+            edited1.contains(
+                "Dialogue: 0,0:00:01.00,0:00:04.20,Default,,0,0,0,,{\\an2}Hello everyone, welcome!\\N{\\fs16}大家好，欢迎！"
+            )
+        )
+        // Cue 1 untouched
+        assertTrue(edited1.contains("Dialogue: 0,0:00:05.00,0:00:08.00,Default,,0,0,0,,{\\k40}Second {\\k50}line\\N第二句"))
+
+        // Re-parse verifies clean round-trip
+        val reparsed = SubtitleParser.parseText(edited1, "story.ass")
+        assertEquals("Hello everyone, welcome!", reparsed[0].primaryText)
+        assertEquals("大家好，欢迎！", reparsed[0].secondaryText)
+
+        // Edit cue 1 (had karaoke tags -> replaced cleanly without broken {\k..} prefix)
+        val edited2 = SubtitleParser.updateAssDialogueLine(
+            rawContent = edited1,
+            targetCue = reparsed[1],
+            newPrimary = "Updated second line",
+            newSecondary = "更新后的第二句"
+        )!!
+        assertTrue(
+            edited2.contains(
+                "Dialogue: 0,0:00:05.00,0:00:08.00,Default,,0,0,0,,Updated second line\\N更新后的第二句"
+            )
+        )
+    }
+
+    @Test
+    fun updateAssDialogueLine_disambiguatesSameTimestampDialoguesBySourceLine() {
+        val ass = """
+            [Events]
+            Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+            Dialogue: 0,0:00:01.00,0:00:04.00,EN,,0,0,0,,Original English
+            Dialogue: 0,0:00:01.00,0:00:04.00,ZH,,0,0,0,,原始中文
+        """.trimIndent()
+
+        val cues = SubtitleParser.parseText(ass, "dual.ass")
+        assertEquals(2, cues.size)
+
+        val edited = SubtitleParser.updateAssDialogueLine(
+            rawContent = ass,
+            targetCue = cues[1],
+            newPrimary = "修改后的中文",
+            newSecondary = ""
+        )!!
+        assertTrue(edited.contains("Dialogue: 0,0:00:01.00,0:00:04.00,EN,,0,0,0,,Original English"))
+        assertTrue(edited.contains("Dialogue: 0,0:00:01.00,0:00:04.00,ZH,,0,0,0,,修改后的中文"))
+    }
 }

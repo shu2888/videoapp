@@ -24,7 +24,8 @@ data class SubtitleCue(
     val endMs: Long,
     val primaryText: String,
     val secondaryText: String = "",
-    val wordTimings: List<WordTiming> = emptyList()
+    val wordTimings: List<WordTiming> = emptyList(),
+    val sourceLineNumber: Int = -1
 ) {
     val rawText: String
         get() = listOf(primaryText, secondaryText)

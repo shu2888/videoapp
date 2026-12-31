@@ -265,20 +265,43 @@ class VideoRepository(private val context: Context) {
         }
 
     /**
-     * Attempts to write updated bilingual SRT cues back to a writable SAF subtitle document.
+     * Attempts to write an edited subtitle back to a writable SAF subtitle document
+     * (supports `.ass` / `.ssa` with full header/style preservation, `.vtt`, and `.srt`).
      * Returns true if written successfully, false if the URI is read-only or unavailable.
      */
-    suspend fun writeSrtToUri(uri: Uri, cues: List<SubtitleCue>): Boolean =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val srtContent = SubtitleParser.toSrtString(cues)
-                context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                    out.write(srtContent.toByteArray(Charsets.UTF_8))
-                    out.flush()
-                    true
-                } ?: false
-            }.getOrDefault(false)
-        }
+    suspend fun writeSubtitleEditToUri(
+        uri: Uri,
+        fileName: String,
+        updatedCues: List<SubtitleCue>,
+        originalCue: SubtitleCue,
+        newPrimary: String,
+        newSecondary: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val lower = fileName.lowercase()
+            val outputContent: String = when {
+                lower.endsWith(".ass") || lower.endsWith(".ssa") -> {
+                    val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: return@runCatching false
+                    val rawText = SubtitleParser.decodeBytes(rawBytes)
+                    SubtitleParser.updateAssDialogueLine(
+                        rawContent = rawText,
+                        targetCue = originalCue,
+                        newPrimary = newPrimary,
+                        newSecondary = newSecondary
+                    ) ?: return@runCatching false
+                }
+                lower.endsWith(".vtt") -> SubtitleParser.toVttString(updatedCues)
+                else -> SubtitleParser.toSrtString(updatedCues)
+            }
+
+            context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                out.write(outputContent.toByteArray(Charsets.UTF_8))
+                out.flush()
+                true
+            } ?: false
+        }.getOrDefault(false)
+    }
 
     private fun readSingleSubtitleUri(uri: Uri, fileName: String): List<SubtitleCue> {
         return runCatching {
