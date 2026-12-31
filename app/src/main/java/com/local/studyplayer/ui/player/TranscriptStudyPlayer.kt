@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Mic
@@ -175,6 +176,7 @@ internal fun TranscriptStudyPortraitLayout(
     onOpenMore: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onPickSubtitle: () -> Unit,
+    onEditCue: (SubtitleCue) -> Unit,
     onToggleShadowingRecord: () -> Unit
 ) {
     val palette = if (uiState.playerDarkTheme) TranscriptPalette.Dark else TranscriptPalette.Light
@@ -322,6 +324,7 @@ internal fun TranscriptStudyPortraitLayout(
                             viewModel.seekToCue(cue, autoPlay = true)
                         }
                     },
+                    onEditCue = onEditCue,
                     onPickSubtitle = onPickSubtitle,
                     onRestoreSubtitles = viewModel::toggleSubtitlesVisible
                 )
@@ -421,6 +424,7 @@ private fun SyncedTranscriptStage(
     selectionClearVersion: Int,
     onClearSelection: () -> Unit,
     onCueClick: (SubtitleCue, Boolean) -> Unit,
+    onEditCue: (SubtitleCue) -> Unit,
     onPickSubtitle: () -> Unit,
     onRestoreSubtitles: () -> Unit
 ) {
@@ -494,7 +498,8 @@ private fun SyncedTranscriptStage(
                             palette = palette,
                             mode = uiState.subtitleDisplayMode,
                             highlightedTokenIndex = spokenToken,
-                            onCardClick = { onCueClick(cue, isActive) }
+                            onCardClick = { onCueClick(cue, isActive) },
+                            onEditClick = { onEditCue(cue) }
                         )
                     }
                 }
@@ -523,7 +528,8 @@ private fun SyncedTranscriptStage(
                         palette = palette,
                         mode = uiState.subtitleDisplayMode,
                         highlightedTokenIndex = -1,
-                        onCardClick = { onCueClick(liveCue, true) }
+                        onCardClick = { onCueClick(liveCue, true) },
+                        onEditClick = null
                     )
                 }
             }
@@ -595,7 +601,8 @@ private fun TranscriptCueCard(
     palette: TranscriptPalette,
     mode: SubtitleDisplayMode,
     highlightedTokenIndex: Int,
-    onCardClick: () -> Unit
+    onCardClick: () -> Unit,
+    onEditClick: (() -> Unit)?
 ) {
     val showPrimary = when (mode) {
         SubtitleDisplayMode.BILINGUAL -> cue.primaryText.isNotBlank()
@@ -627,7 +634,7 @@ private fun TranscriptCueCard(
                     onCardClick()
                 }
             }
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(start = 14.dp, top = 10.dp, end = 10.dp, bottom = 10.dp)
     ) {
         val cueTextsContent: @Composable () -> Unit = {
             Column(
@@ -712,14 +719,48 @@ private fun TranscriptCueCard(
             }
         }
 
-        if (!isPlaying) {
-            key(selectionClearVersion) {
-                SelectionContainer {
-                    cueTextsContent()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = if (onEditClick != null) 30.dp else 4.dp)
+        ) {
+            if (!isPlaying) {
+                key(selectionClearVersion) {
+                    SelectionContainer {
+                        cueTextsContent()
+                    }
                 }
+            } else {
+                cueTextsContent()
             }
-        } else {
-            cueTextsContent()
+        }
+
+        if (onEditClick != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(
+                        if (isActive) {
+                            palette.primaryGreen.copy(alpha = 0.14f)
+                        } else {
+                            palette.surfaceSoft.copy(alpha = 0.72f)
+                        }
+                    )
+                    .clickable {
+                        onClearSelection()
+                        onEditClick()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = "修改字幕",
+                    tint = if (isActive) palette.primaryGreen else palette.iconInactive,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
         }
     }
 }

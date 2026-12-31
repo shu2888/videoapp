@@ -101,6 +101,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.local.studyplayer.data.model.SubtitleCue
 import com.local.studyplayer.data.model.SubtitleDisplayMode
 import com.local.studyplayer.data.subtitle.WordTimingEngine
 import com.local.studyplayer.ui.common.FormatUtils
@@ -122,6 +123,7 @@ fun PlayerScreen(
     var showTranscriptSheet by remember { mutableStateOf(false) }
     var showMoreSheet by remember { mutableStateOf(false) }
     var showTranslateSheet by remember { mutableStateOf(false) }
+    var editingCue by remember { mutableStateOf<SubtitleCue?>(null) }
     var isFullscreen by remember { mutableStateOf(false) }
 
     val systemClipboard = LocalClipboardManager.current
@@ -333,6 +335,10 @@ fun PlayerScreen(
                     onOpenMore = { showMoreSheet = true },
                     onToggleFullscreen = { isFullscreen = true },
                     onPickSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
+                    onEditCue = { cue ->
+                        viewModel.pauseForSubtitleEdit()
+                        editingCue = cue
+                    },
                     onToggleShadowingRecord = {
                         if (uiState.isRecording) {
                             viewModel.stopShadowingRecording()
@@ -419,6 +425,17 @@ fun PlayerScreen(
             onChangeSubtitleSelectionBgColor = viewModel::setSubtitleSelectionBgColor,
             onTogglePlayerDarkTheme = viewModel::setPlayerDarkTheme,
             onDismiss = { showMoreSheet = false }
+        )
+    }
+
+    editingCue?.let { cue ->
+        SubtitleEditDialog(
+            cue = cue,
+            onSave = { newPrimary, newSecondary ->
+                viewModel.updateSubtitleCue(cue.index, newPrimary, newSecondary)
+                editingCue = null
+            },
+            onDismiss = { editingCue = null }
         )
     }
 }

@@ -22,6 +22,7 @@ import com.local.studyplayer.data.model.SubtitleCue
 import com.local.studyplayer.data.model.SubtitleDisplayMode
 import com.local.studyplayer.data.model.VideoItem
 import com.local.studyplayer.data.model.WordTiming
+import com.local.studyplayer.data.storage.SubtitleCueEdit
 import com.local.studyplayer.data.subtitle.BaiduTranslateClient
 import com.local.studyplayer.data.subtitle.SubtitleParser
 import com.local.studyplayer.data.subtitle.WordTimingEngine
@@ -160,6 +161,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     // Lightweight 1-cue cache so 40ms word-follow polling does zero allocations
     private var cachedWordCue: SubtitleCue? = null
     private var cachedWordTimings: List<WordTiming> = emptyList()
+
+    // Single .srt URI if loaded from a writable SAF file (used to sync subtitle edits back to disk)
+    private var activeWritableSrtUri: Uri? = null
 
     // One-shot clip playback boundary (used by Replay / Prev / Next sentence & Shadowing "听原音")
     private var singleClipStartMs: Long = 0L
@@ -318,12 +322,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         exoPlayer.playWhenReady = true
 
+        activeWritableSrtUri = null
+        cachedWordCue = null
+        cachedWordTimings = emptyList()
+
         // Auto-load matched sidecar subtitle in the same directory
         viewModelScope.launch {
             val attachment = video.matchedSubtitle
             if (attachment != null) {
-                val cues = repository.loadSubtitleCues(attachment)
-                if (cues.isNotEmpty() && _uiState.value.video?.id == video.id) {
+                val rawCues = repository.loadSubtitleCues(attachment)
+                if (rawCues.isNotEmpty() && _uiState.value.video?.id == video.id) {
+                    val savedEdits = prefs.getSubtitleCueEdits(video.id)
+                    val cues = applySubtitleCueEdits(rawCues, savedEdits)
+                    activeWritableSrtUri = if (
+                        attachment.secondaryUri == null &&
+                        attachment.primaryName.endsWith(".srt", ignoreCase = true)
+                    ) {
+                        attachment.primaryUri
+                    } else {
+                        null
+                    }
                     val label = if (attachment.secondaryName != null) "双外挂字幕" else attachment.primaryName
                     _uiState.update { it.copy(externalCues = cues, subtitleSourceLabel = label) }
                 }
@@ -353,10 +371,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun loadExternalSubtitleUri(uri: Uri) {
         viewModelScope.launch {
-            val (fileName, cues) = repository.loadSubtitleFromUri(uri)
-            if (cues.isEmpty()) {
+            val (fileName, rawCues) = repository.loadSubtitleFromUri(uri)
+            if (rawCues.isEmpty()) {
                 showMessage("未解析到有效字幕内容（支持 .srt / .vtt / .ass）")
             } else {
+                val videoId = _uiState.value.video?.id
+                val cues = if (videoId != null) {
+                    applySubtitleCueEdits(rawCues, prefs.getSubtitleCueEdits(videoId))
+                } else {
+                    rawCues
+                }
+                activeWritableSrtUri = if (fileName.endsWith(".srt", ignoreCase = true)) uri else null
+                cachedWordCue = null
+                cachedWordTimings = emptyList()
                 _uiState.update {
                     it.copy(
                         externalCues = cues,
@@ -368,6 +395,53 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 showMessage("已加载字幕：${cues.size} 句")
             }
+        }
+    }
+
+    fun pauseForSubtitleEdit() {
+        if (exoPlayer.isPlaying) {
+            exoPlayer.pause()
+        }
+    }
+
+    fun updateSubtitleCue(cueIndex: Int, newPrimary: String, newSecondary: String) {
+        val trimmedPrimary = newPrimary.trim()
+        val trimmedSecondary = newSecondary.trim()
+        if (trimmedPrimary.isBlank() && trimmedSecondary.isBlank()) {
+            showMessage("字幕内容不能全部为空")
+            return
+        }
+        val state = _uiState.value
+        if (cueIndex !in state.externalCues.indices) return
+
+        val oldCue = state.externalCues[cueIndex]
+        val primaryChanged = oldCue.primaryText != trimmedPrimary
+        val updatedCue = oldCue.copy(
+            primaryText = trimmedPrimary,
+            secondaryText = trimmedSecondary,
+            wordTimings = if (primaryChanged) emptyList() else oldCue.wordTimings
+        )
+        val updatedList = state.externalCues.toMutableList().apply {
+            this[cueIndex] = updatedCue
+        }
+
+        cachedWordCue = null
+        cachedWordTimings = emptyList()
+        _uiState.update { it.copy(externalCues = updatedList) }
+
+        val videoId = state.video?.id
+        if (videoId != null) {
+            prefs.saveSubtitleCueEdit(videoId, cueIndex, trimmedPrimary, trimmedSecondary)
+        }
+
+        val targetUri = activeWritableSrtUri
+        if (targetUri != null) {
+            viewModelScope.launch {
+                val syncedToFile = repository.writeSrtToUri(targetUri, updatedList)
+                showMessage(if (syncedToFile) "字幕已修改并同步保存至原文件" else "字幕已修改并保存到本地")
+            }
+        } else {
+            showMessage("字幕已修改并保存到本地")
         }
     }
 
@@ -386,6 +460,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             TrackSelectionOverride(group.mediaTrackGroup, listOf(track.trackIndex))
         )
         exoPlayer.trackSelectionParameters = builder.build()
+        activeWritableSrtUri = null
         // Clear external cues if user explicitly switches to an embedded track
         _uiState.update {
             it.copy(
@@ -1239,4 +1314,20 @@ internal fun parseHexColorOrNull(input: String): Long? {
 
 internal fun formatColorHex(argb: Long): String {
     return String.format("#%06X", argb and 0x00FFFFFFL)
+}
+
+internal fun applySubtitleCueEdits(
+    cues: List<SubtitleCue>,
+    edits: Map<Int, SubtitleCueEdit>
+): List<SubtitleCue> {
+    if (edits.isEmpty()) return cues
+    return cues.map { cue ->
+        val edit = edits[cue.index] ?: return@map cue
+        val primaryChanged = cue.primaryText != edit.primaryText
+        cue.copy(
+            primaryText = edit.primaryText,
+            secondaryText = edit.secondaryText,
+            wordTimings = if (primaryChanged) emptyList() else cue.wordTimings
+        )
+    }
 }

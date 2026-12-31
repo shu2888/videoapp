@@ -264,6 +264,22 @@ class VideoRepository(private val context: Context) {
             fileName to cues
         }
 
+    /**
+     * Attempts to write updated bilingual SRT cues back to a writable SAF subtitle document.
+     * Returns true if written successfully, false if the URI is read-only or unavailable.
+     */
+    suspend fun writeSrtToUri(uri: Uri, cues: List<SubtitleCue>): Boolean =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val srtContent = SubtitleParser.toSrtString(cues)
+                context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                    out.write(srtContent.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                    true
+                } ?: false
+            }.getOrDefault(false)
+        }
+
     private fun readSingleSubtitleUri(uri: Uri, fileName: String): List<SubtitleCue> {
         return runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->

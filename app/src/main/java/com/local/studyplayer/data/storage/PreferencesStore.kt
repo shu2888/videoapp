@@ -197,6 +197,25 @@ class PreferencesStore(context: Context) {
         prefs.edit().putLong(KEY_SUBTITLE_SELECTION_BG_COLOR, argb).apply()
     }
 
+    fun getSubtitleCueEdits(videoId: String): Map<Int, SubtitleCueEdit> {
+        val raw = prefs.getString("$KEY_SUBTITLE_EDITS_PREFIX${videoId.hashCode()}", null)
+            ?: return emptyMap()
+        return decodeSubtitleCueEdits(raw)
+    }
+
+    fun saveSubtitleCueEdit(
+        videoId: String,
+        cueIndex: Int,
+        primaryText: String,
+        secondaryText: String
+    ) {
+        val current = getSubtitleCueEdits(videoId).toMutableMap()
+        current[cueIndex] = SubtitleCueEdit(primaryText = primaryText, secondaryText = secondaryText)
+        prefs.edit()
+            .putString("$KEY_SUBTITLE_EDITS_PREFIX${videoId.hashCode()}", encodeSubtitleCueEdits(current))
+            .apply()
+    }
+
     companion object {
         const val DEFAULT_FULLSCREEN_SUB_POS = 0.72f
         const val DEFAULT_FULLSCREEN_SUB_BG_ALPHA = 0.55f
@@ -209,6 +228,7 @@ class PreferencesStore(context: Context) {
         private const val KEY_FAVORITE_VIDEOS = "favorite_videos"
         private const val KEY_POS_PREFIX = "pos_"
         private const val KEY_BOOKMARK_CUES_PREFIX = "cues_"
+        private const val KEY_SUBTITLE_EDITS_PREFIX = "sub_edits_"
         private const val KEY_SUBTITLE_MODE = "subtitle_mode"
         private const val KEY_FULLSCREEN_SUB_POS = "fullscreen_sub_pos"
         private const val KEY_FULLSCREEN_SUB_BG_ALPHA = "fullscreen_sub_bg_alpha"
@@ -219,5 +239,42 @@ class PreferencesStore(context: Context) {
         private const val KEY_PLAYER_DARK_THEME = "player_dark_theme"
         private const val KEY_FULLSCREEN_WORD_COLOR = "fullscreen_word_highlight_color"
         private const val KEY_SUBTITLE_SELECTION_BG_COLOR = "subtitle_selection_bg_color"
+
+        internal fun encodeSubtitleCueEdits(edits: Map<Int, SubtitleCueEdit>): String {
+            val root = JSONObject()
+            edits.forEach { (index, edit) ->
+                val item = JSONObject().apply {
+                    put("p", edit.primaryText)
+                    put("s", edit.secondaryText)
+                }
+                root.put(index.toString(), item)
+            }
+            return root.toString()
+        }
+
+        internal fun decodeSubtitleCueEdits(raw: String): Map<Int, SubtitleCueEdit> {
+            return try {
+                val root = JSONObject(raw)
+                val map = linkedMapOf<Int, SubtitleCueEdit>()
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val index = key.toIntOrNull() ?: continue
+                    val obj = root.optJSONObject(key) ?: continue
+                    map[index] = SubtitleCueEdit(
+                        primaryText = obj.optString("p", ""),
+                        secondaryText = obj.optString("s", "")
+                    )
+                }
+                map
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
     }
 }
+
+data class SubtitleCueEdit(
+    val primaryText: String,
+    val secondaryText: String
+)

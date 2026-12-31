@@ -4,6 +4,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.local.studyplayer.data.model.SubtitleCue
+import com.local.studyplayer.data.model.WordTiming
+import com.local.studyplayer.data.storage.PreferencesStore
+import com.local.studyplayer.data.storage.SubtitleCueEdit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -139,5 +143,55 @@ class TranscriptWordTokenizerTest {
             gapBelowPx = 60
         )
         assertEquals(IntOffset(250, 240), topOffset)
+    }
+
+    @Test
+    fun subtitleCueEdits_roundTripJsonAndApplyCleanly() {
+        val originalEdits = mapOf(
+            0 to SubtitleCueEdit(primaryText = "Hello world!", secondaryText = "你好，世界！"),
+            2 to SubtitleCueEdit(primaryText = "Line three", secondaryText = "")
+        )
+        val encoded = PreferencesStore.encodeSubtitleCueEdits(originalEdits)
+        val decoded = PreferencesStore.decodeSubtitleCueEdits(encoded)
+        assertEquals(originalEdits, decoded)
+
+        val cues = listOf(
+            SubtitleCue(
+                index = 0,
+                startMs = 0L,
+                endMs = 2000L,
+                primaryText = "Hello word",
+                secondaryText = "旧译文",
+                wordTimings = listOf(WordTiming("Hello", 0L, 1000L), WordTiming("word", 1000L, 2000L))
+            ),
+            SubtitleCue(
+                index = 1,
+                startMs = 2000L,
+                endMs = 4000L,
+                primaryText = "Unchanged",
+                secondaryText = "保持不变",
+                wordTimings = listOf(WordTiming("Unchanged", 2000L, 4000L))
+            ),
+            SubtitleCue(
+                index = 2,
+                startMs = 4000L,
+                endMs = 6000L,
+                primaryText = "Line three",
+                secondaryText = "第三行",
+                wordTimings = listOf(WordTiming("Line", 4000L, 5000L), WordTiming("three", 5000L, 6000L))
+            )
+        )
+
+        val updated = applySubtitleCueEdits(cues, decoded)
+        // Cue 0: primary changed -> text updated & stale wordTimings cleared for fresh estimation
+        assertEquals("Hello world!", updated[0].primaryText)
+        assertEquals("你好，世界！", updated[0].secondaryText)
+        assertTrue(updated[0].wordTimings.isEmpty())
+        // Cue 1: untouched
+        assertEquals(cues[1], updated[1])
+        // Cue 2: only secondary changed -> existing wordTimings preserved
+        assertEquals("Line three", updated[2].primaryText)
+        assertEquals("", updated[2].secondaryText)
+        assertEquals(2, updated[2].wordTimings.size)
     }
 }
