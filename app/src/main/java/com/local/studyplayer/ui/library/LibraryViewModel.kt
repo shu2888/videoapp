@@ -17,7 +17,8 @@ import kotlinx.coroutines.launch
 
 enum class LibraryTab(val title: String) {
     SAF_FOLDERS("我的目录"),
-    DEVICE_FOLDERS("手机目录")
+    DEVICE_FOLDERS("手机目录"),
+    VOCAB_BOOK("生词本")
 }
 
 data class SafBreadcrumb(

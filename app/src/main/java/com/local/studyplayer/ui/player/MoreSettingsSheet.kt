@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Fullscreen
@@ -76,6 +77,7 @@ fun MoreSettingsSheet(
     onSelectEmbeddedTrack: (EmbeddedSubtitleTrack?) -> Unit,
     onToggleFullscreen: () -> Unit,
     onOpenTranscript: () -> Unit,
+    onOpenVocabBook: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleWordFollow: (Boolean) -> Unit,
     onChangeFullscreenWordHighlightColor: (Long, String?) -> Unit,
@@ -107,7 +109,7 @@ fun MoreSettingsSheet(
                 maxLines = 2
             )
 
-            // Quick utility row (Transcript, Fullscreen, Favorite)
+            // Quick utility row (Transcript, Vocab Book, Fullscreen, Favorite)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -123,8 +125,18 @@ fun MoreSettingsSheet(
                     }
                 )
                 QuickSheetAction(
+                    icon = Icons.Outlined.AutoStories,
+                    label = if (uiState.dueVocabCount > 0) "生词(${uiState.dueVocabCount})" else "生词本",
+                    tint = if (uiState.dueVocabCount > 0) AppColors.SubtitleTag else AppColors.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        onOpenVocabBook()
+                    }
+                )
+                QuickSheetAction(
                     icon = Icons.Outlined.Fullscreen,
-                    label = "全屏播放",
+                    label = "全屏",
                     tint = AppColors.TextPrimary,
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -134,7 +146,7 @@ fun MoreSettingsSheet(
                 )
                 QuickSheetAction(
                     icon = if (uiState.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    label = if (uiState.isFavorite) "已收藏" else "收藏视频",
+                    label = if (uiState.isFavorite) "已收藏" else "收藏",
                     tint = if (uiState.isFavorite) AppColors.FavoriteRed else AppColors.TextPrimary,
                     modifier = Modifier.weight(1f),
                     onClick = onToggleFavorite

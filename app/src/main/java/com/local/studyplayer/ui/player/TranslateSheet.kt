@@ -22,10 +22,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,6 +61,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.local.studyplayer.data.media.PronunciationPlayer
+import com.local.studyplayer.data.model.VocabWord
 import com.local.studyplayer.data.subtitle.BaiduTranslateClient
 import com.local.studyplayer.data.subtitle.BaiduTranslateClient.ManualTranslationResult
 import com.local.studyplayer.data.subtitle.BaiduTranslateClient.TranslationDirection
@@ -78,6 +81,7 @@ fun TranslateSheet(
     onSelectRecent: (ManualTranslationResult) -> Unit,
     onSaveBaiduCredentials: (appId: String, secretKey: String) -> Unit,
     onCopyResult: (String) -> Unit,
+    onAddToVocab: (ManualTranslationResult) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -471,10 +475,13 @@ fun TranslateSheet(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Top bar: source label + speak + copy
+                    // Top bar: source label + add to vocab + copy
+                    val vocabCandidateKey = VocabWord.normalizeVocabKey(speakTarget)
+                    val isAlreadyInVocab = vocabCandidateKey.isNotEmpty() && vocabCandidateKey in uiState.savedVocabKeys
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = result.details.ifBlank { "百度翻译结果" },
@@ -483,6 +490,35 @@ fun TranslateSheet(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
+
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(
+                                    if (isAlreadyInVocab) {
+                                        AppColors.SubtitleTag.copy(alpha = 0.16f)
+                                    } else {
+                                        AppColors.Accent.copy(alpha = 0.16f)
+                                    }
+                                )
+                                .clickable { onAddToVocab(result) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (isAlreadyInVocab) Icons.Rounded.BookmarkAdded else Icons.Outlined.BookmarkAdd,
+                                contentDescription = if (isAlreadyInVocab) "已在生词本" else "加入生词",
+                                tint = if (isAlreadyInVocab) AppColors.SubtitleTag else AppColors.Accent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (isAlreadyInVocab) "已在生词本" else "加入生词",
+                                color = if (isAlreadyInVocab) AppColors.SubtitleTag else AppColors.Accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
 
                         Row(
                             modifier = Modifier

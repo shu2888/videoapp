@@ -112,7 +112,8 @@ import kotlinx.coroutines.delay
 @Composable
 fun PlayerScreen(
     viewModel: PlayerViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenVocabBook: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -357,7 +358,7 @@ fun PlayerScreen(
                 )
             }
 
-            // Floating selection toolbar anchored directly above the selected text: 复制 | 全选 | 百度翻译
+            // Floating selection toolbar anchored directly above the selected text: 复制 | 全选 | 翻译 | 加入生词
             SubtitleSelectionTopActionBar(
                 toolbar = selectionToolbar,
                 clipboardProxy = clipboardProxy,
@@ -369,6 +370,9 @@ fun PlayerScreen(
                 onTranslateSelected = { selectedText ->
                     viewModel.translateSelectedSubtitleText(selectedText)
                     showTranslateSheet = true
+                },
+                onAddToVocabSelected = { selectedText ->
+                    viewModel.addSelectedTextToVocab(selectedText)
                 },
                 modifier = Modifier.align(Alignment.TopStart)
             )
@@ -402,6 +406,7 @@ fun PlayerScreen(
             onSelectRecent = viewModel::selectRecentTranslation,
             onSaveBaiduCredentials = viewModel::saveBaiduTranslateCredentials,
             onCopyResult = { viewModel.showMessage("已复制译文") },
+            onAddToVocab = viewModel::addTranslationResultToVocab,
             onDismiss = { showTranslateSheet = false }
         )
     }
@@ -419,6 +424,7 @@ fun PlayerScreen(
             onSelectEmbeddedTrack = viewModel::selectEmbeddedTrack,
             onToggleFullscreen = { isFullscreen = true },
             onOpenTranscript = { showTranscriptSheet = true },
+            onOpenVocabBook = onOpenVocabBook,
             onToggleFavorite = viewModel::toggleFavorite,
             onToggleWordFollow = viewModel::setWordFollowEnabled,
             onChangeFullscreenWordHighlightColor = viewModel::setFullscreenWordHighlightColor,

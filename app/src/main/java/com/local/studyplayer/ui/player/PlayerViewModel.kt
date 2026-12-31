@@ -21,12 +21,16 @@ import com.local.studyplayer.data.model.EmbeddedSubtitleTrack
 import com.local.studyplayer.data.model.SubtitleCue
 import com.local.studyplayer.data.model.SubtitleDisplayMode
 import com.local.studyplayer.data.model.VideoItem
+import com.local.studyplayer.data.model.VocabExample
+import com.local.studyplayer.data.model.VocabPosItem
+import com.local.studyplayer.data.model.VocabWord
 import com.local.studyplayer.data.model.WordTiming
 import com.local.studyplayer.data.storage.SubtitleCueEdit
 import com.local.studyplayer.data.storage.SubtitleFileMutation
 import com.local.studyplayer.data.subtitle.BaiduTranslateClient
 import com.local.studyplayer.data.subtitle.SubtitleParser
 import com.local.studyplayer.data.subtitle.WordTimingEngine
+import com.local.studyplayer.data.vocab.EbbinghausScheduler
 import com.local.studyplayer.service.BackgroundPlaybackBridge
 import com.local.studyplayer.service.BackgroundPlaybackService
 import com.local.studyplayer.ui.common.FormatUtils
@@ -86,6 +90,10 @@ data class PlayerUiState(
     val manualTranslateError: String? = null,
     val recentTranslations: List<BaiduTranslateClient.ManualTranslationResult> = emptyList(),
 
+    // Vocabulary book live state
+    val savedVocabKeys: Set<String> = emptySet(),
+    val dueVocabCount: Int = 0,
+
     // Study modes
     val activePanel: ActiveStudyPanel = ActiveStudyPanel.NONE,
     val autoPauseAfterSentence: Boolean = false,
@@ -120,6 +128,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val app = application as StudyPlayerApp
     private val repository = app.videoRepository
     private val prefs = app.preferencesStore
+    private val vocabRepository = app.vocabRepository
     private val shadowingRecorder = ShadowingRecorder(application)
 
     val exoPlayer: ExoPlayer = run {
@@ -275,6 +284,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         BackgroundPlaybackService.activeBridge = backgroundBridge
         exoPlayer.addListener(playerListener)
         startPositionTicker()
+        viewModelScope.launch {
+            vocabRepository.words.collect { words ->
+                val now = System.currentTimeMillis()
+                val keys = words.mapTo(HashSet(words.size)) { it.normalizedKey }
+                val dueCount = words.count { EbbinghausScheduler.isDue(it, now) }
+                _uiState.update {
+                    it.copy(
+                        savedVocabKeys = keys,
+                        dueVocabCount = dueCount
+                    )
+                }
+            }
+        }
     }
 
     fun openVideo(video: VideoItem, playlist: List<VideoItem>) {
@@ -1242,6 +1264,94 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+    }
+
+    // --- Vocabulary Book (生词本) integration ---
+
+    /**
+     * Adds selected subtitle text directly to the vocabulary book with current subtitle context,
+     * then asynchronously enriches meaning/phonetics/POS/examples in the background.
+     */
+    fun addSelectedTextToVocab(selectedText: String) {
+        val clean = selectedText.trim().replace(Regex("\\s+"), " ")
+        if (clean.isEmpty()) return
+
+        val state = _uiState.value
+        val contextCue = state.activeExternalCue ?: state.focusCueForStudy
+        val contextPrimary = contextCue?.primaryText?.ifBlank { "" } ?: state.liveEmbeddedPrimary
+        val contextSecondary = contextCue?.secondaryText?.ifBlank { "" } ?: state.liveEmbeddedSecondary
+        val videoTitle = state.video?.title.orEmpty()
+        val timestampMs = contextCue?.startMs ?: state.currentPositionMs
+
+        val added = vocabRepository.addOrMergeWord(
+            word = clean,
+            contextPrimary = contextPrimary,
+            contextSecondary = contextSecondary,
+            sourceVideoTitle = videoTitle,
+            sourceTimestampMs = timestampMs
+        ) ?: return
+
+        val preview = if (clean.length > 22) "${clean.take(22)}…" else clean
+        showMessage(
+            if (added.isNew) "已加入生词本：$preview" else "生词本已存在，已更新语境：$preview"
+        )
+
+        // Best-effort background enrichment (works with Baidu API or free dictionary lookup)
+        if (added.word.meaning.isBlank() || added.word.ukPhonetic.isBlank()) {
+            val config = state.aiApiConfig
+            viewModelScope.launch {
+                val enriched = BaiduTranslateClient.lookupWordEnrichment(clean, config) ?: return@launch
+                val dict = enriched.dictionary
+                vocabRepository.enrichEmptyFields(
+                    wordId = added.word.id,
+                    meaning = enriched.meaning,
+                    ukPhonetic = dict?.ukPhonetic.orEmpty(),
+                    usPhonetic = dict?.usPhonetic.orEmpty(),
+                    ukAudioUrl = dict?.ukAudioUrl.orEmpty(),
+                    usAudioUrl = dict?.usAudioUrl.orEmpty(),
+                    partsOfSpeech = dict?.partsOfSpeech?.map { VocabPosItem(it.pos, it.meaning) }.orEmpty(),
+                    examples = dict?.examples?.map { VocabExample(it.original, it.translation) }.orEmpty()
+                )
+            }
+        }
+    }
+
+    /**
+     * Saves a Baidu Translate lookup result into the vocabulary book with full translation,
+     * phonetics, audio URLs, part-of-speech meanings, example sentences, and video context.
+     */
+    fun addTranslationResultToVocab(result: BaiduTranslateClient.ManualTranslationResult) {
+        val state = _uiState.value
+        val isZhToEn = result.fromLang.equals("zh", ignoreCase = true) &&
+            result.toLang.equals("en", ignoreCase = true)
+        val term = (if (isZhToEn) result.translatedText else result.sourceText).trim()
+        val meaning = (if (isZhToEn) result.sourceText else result.translatedText).trim()
+        if (term.isEmpty()) return
+
+        val dict = result.dictionary
+        val contextCue = state.activeExternalCue ?: state.focusCueForStudy
+        val contextPrimary = contextCue?.primaryText?.ifBlank { "" } ?: state.liveEmbeddedPrimary
+        val contextSecondary = contextCue?.secondaryText?.ifBlank { "" } ?: state.liveEmbeddedSecondary
+
+        val added = vocabRepository.addOrMergeWord(
+            word = term,
+            meaning = meaning,
+            ukPhonetic = dict?.ukPhonetic.orEmpty(),
+            usPhonetic = dict?.usPhonetic.orEmpty(),
+            ukAudioUrl = dict?.ukAudioUrl.orEmpty(),
+            usAudioUrl = dict?.usAudioUrl.orEmpty(),
+            partsOfSpeech = dict?.partsOfSpeech?.map { VocabPosItem(it.pos, it.meaning) }.orEmpty(),
+            examples = dict?.examples?.map { VocabExample(it.original, it.translation) }.orEmpty(),
+            contextPrimary = contextPrimary,
+            contextSecondary = contextSecondary,
+            sourceVideoTitle = state.video?.title.orEmpty(),
+            sourceTimestampMs = contextCue?.startMs ?: state.currentPositionMs
+        ) ?: return
+
+        val preview = if (term.length > 22) "${term.take(22)}…" else term
+        showMessage(
+            if (added.isNew) "已加入生词本：$preview" else "已更新生词释义：$preview"
+        )
     }
 
     // --- Shadowing (跟读复读) controls ---

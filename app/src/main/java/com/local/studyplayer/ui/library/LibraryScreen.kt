@@ -82,14 +82,19 @@ import com.local.studyplayer.data.model.SubtitleSourceType
 import com.local.studyplayer.data.model.VideoItem
 import com.local.studyplayer.ui.common.FormatUtils
 import com.local.studyplayer.ui.theme.AppColors
+import com.local.studyplayer.ui.vocab.VocabBookContent
+import com.local.studyplayer.ui.vocab.VocabViewModel
 
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
-    onVideoClick: (video: VideoItem, playlist: List<VideoItem>) -> Unit
+    vocabViewModel: VocabViewModel,
+    onVideoClick: (video: VideoItem, playlist: List<VideoItem>) -> Unit,
+    onStartVocabReview: () -> Unit
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
+    val vocabUiState by vocabViewModel.uiState.collectAsState()
     var showSearch by remember { mutableStateOf(false) }
 
     val requiredPermission = remember {
@@ -228,7 +233,7 @@ fun LibraryScreen(
             )
         }
 
-        // Tab Switcher: 我的目录 (SAF) vs 手机目录 (MediaStore)
+        // Tab Switcher: 我的目录 (SAF) vs 手机目录 (MediaStore) vs 生词本 (Ebbinghaus)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -239,6 +244,7 @@ fun LibraryScreen(
         ) {
             LibraryTab.entries.forEach { tab ->
                 val selected = uiState.activeTab == tab
+                val dueCount = if (tab == LibraryTab.VOCAB_BOOK) vocabUiState.dueCount else 0
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -248,17 +254,39 @@ fun LibraryScreen(
                             viewModel.selectTab(tab)
                             if (tab == LibraryTab.DEVICE_FOLDERS && !uiState.hasMediaPermission) {
                                 permissionLauncher.launch(requiredPermission)
+                            } else if (tab == LibraryTab.VOCAB_BOOK) {
+                                vocabViewModel.refreshClock()
                             }
                         }
                         .padding(vertical = 9.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = tab.title,
-                        color = if (selected) AppColors.TextPrimary else AppColors.TextSecondary,
-                        fontSize = 14.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = tab.title,
+                            color = if (selected) AppColors.TextPrimary else AppColors.TextSecondary,
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                        if (dueCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(AppColors.SubtitleTag.copy(alpha = 0.22f))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = if (dueCount > 99) "99+" else dueCount.toString(),
+                                    color = AppColors.SubtitleTag,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -288,6 +316,11 @@ fun LibraryScreen(
                 onVideoClick = onVideoClick,
                 onToggleFavorite = viewModel::toggleFavorite,
                 getSavedPos = viewModel::getSavedPosition
+            )
+
+            LibraryTab.VOCAB_BOOK -> VocabBookContent(
+                viewModel = vocabViewModel,
+                onStartReview = onStartVocabReview
             )
         }
     }

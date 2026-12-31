@@ -143,6 +143,55 @@ object BaiduTranslateClient {
         }
     }
 
+    data class WordEnrichmentResult(
+        val meaning: String = "",
+        val dictionary: DictionaryExtra? = null
+    )
+
+    /**
+     * Best-effort lookup to enrich a newly added vocabulary word with Chinese translation,
+     * phonetics, part of speech, and example sentences. Works even without Baidu credentials
+     * by falling back to dictionary APIs.
+     */
+    suspend fun lookupWordEnrichment(
+        text: String,
+        config: AiApiConfig
+    ): WordEnrichmentResult? = withContext(Dispatchers.IO) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return@withContext null
+
+        if (config.isBaiduTranslateConfigured) {
+            val translated = runCatching {
+                translateManualText(clean, TranslationDirection.AUTO, config)
+            }.getOrNull()
+            if (translated != null) {
+                return@withContext WordEnrichmentResult(
+                    meaning = translated.translatedText,
+                    dictionary = translated.dictionary
+                )
+            }
+        }
+
+        val dict = if (clean.length <= 48 && !clean.contains('\n')) {
+            runCatching { fetchDictionaryExtra(clean) }.getOrNull()
+        } else {
+            null
+        }
+        if (dict == null || !dict.hasAnyContent) return@withContext null
+
+        val primaryMeaning = dict.partsOfSpeech
+            .take(2)
+            .joinToString("；") { item ->
+                if (item.pos.isNotBlank()) "${item.pos} ${item.meaning}" else item.meaning
+            }
+            .trim()
+
+        WordEnrichmentResult(
+            meaning = primaryMeaning,
+            dictionary = dict
+        )
+    }
+
     /**
      * Translates a list of subtitle lines into Simplified Chinese in batches using Baidu's
      * native newline-delimited multi-line translation support.

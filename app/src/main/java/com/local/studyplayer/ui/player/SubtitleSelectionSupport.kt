@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.SelectAll
@@ -201,7 +202,7 @@ internal fun computeSelectionToolbarOffset(
 
 /**
  * Floating action bar anchored directly above the currently selected subtitle text.
- * Displays: 复制 | 全选 | 百度翻译.
+ * Displays: 复制 | 全选 | 翻译 | 加入生词.
  */
 @Composable
 internal fun SubtitleSelectionTopActionBar(
@@ -213,12 +214,30 @@ internal fun SubtitleSelectionTopActionBar(
     onCopied: () -> Unit,
     onAlreadyAllSelected: () -> Unit,
     onTranslateSelected: (String) -> Unit,
+    onAddToVocabSelected: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val horizontalMarginPx = with(density) { 12.dp.roundToPx() }
+    val horizontalMarginPx = with(density) { 10.dp.roundToPx() }
     val gapAbovePx = with(density) { 10.dp.roundToPx() }
     val gapBelowPx = with(density) { 28.dp.roundToPx() }
+
+    val captureSelectedText: () -> String? = {
+        val copy = toolbar.onCopyAction
+        if (copy != null) {
+            clipboardProxy.captureOnly = true
+            clipboardProxy.lastCapturedText = null
+            try {
+                copy.invoke()
+            } finally {
+                clipboardProxy.captureOnly = false
+            }
+            toolbar.hideAfterAction()
+            clipboardProxy.lastCapturedText?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+    }
 
     AnimatedVisibility(
         visible = toolbar.isVisible,
@@ -247,7 +266,7 @@ internal fun SubtitleSelectionTopActionBar(
                 .clip(RoundedCornerShape(24.dp))
                 .background(Color(0xF51D2129))
                 .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+                .padding(horizontal = 6.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
@@ -266,12 +285,7 @@ internal fun SubtitleSelectionTopActionBar(
                 }
             )
 
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(18.dp)
-                    .background(Color.White.copy(alpha = 0.16f))
-            )
+            SelectionToolbarDivider()
 
             SelectionTopActionButton(
                 icon = Icons.Rounded.SelectAll,
@@ -287,34 +301,27 @@ internal fun SubtitleSelectionTopActionBar(
                 }
             )
 
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(18.dp)
-                    .background(Color.White.copy(alpha = 0.16f))
-            )
+            SelectionToolbarDivider()
 
             SelectionTopActionButton(
                 icon = Icons.Outlined.Translate,
-                label = "百度翻译",
+                label = "翻译",
                 tint = AppColors.SubtitleTag,
-                emphasize = true,
+                emphasizeColor = AppColors.SubtitleTag,
                 onClick = {
-                    val copy = toolbar.onCopyAction
-                    if (copy != null) {
-                        clipboardProxy.captureOnly = true
-                        clipboardProxy.lastCapturedText = null
-                        try {
-                            copy.invoke()
-                        } finally {
-                            clipboardProxy.captureOnly = false
-                        }
-                        toolbar.hideAfterAction()
-                        val captured = clipboardProxy.lastCapturedText?.trim().orEmpty()
-                        if (captured.isNotEmpty()) {
-                            onTranslateSelected(captured)
-                        }
-                    }
+                    captureSelectedText()?.let(onTranslateSelected)
+                }
+            )
+
+            SelectionToolbarDivider()
+
+            SelectionTopActionButton(
+                icon = Icons.Outlined.BookmarkAdd,
+                label = "加入生词",
+                tint = AppColors.Accent,
+                emphasizeColor = AppColors.Accent,
+                onClick = {
+                    captureSelectedText()?.let(onAddToVocabSelected)
                 }
             )
         }
@@ -322,33 +329,43 @@ internal fun SubtitleSelectionTopActionBar(
 }
 
 @Composable
+private fun SelectionToolbarDivider() {
+    Box(
+        modifier = Modifier
+            .width(1.dp)
+            .height(16.dp)
+            .background(Color.White.copy(alpha = 0.16f))
+    )
+}
+
+@Composable
 private fun SelectionTopActionButton(
     icon: ImageVector,
     label: String,
     tint: Color,
-    emphasize: Boolean = false,
+    emphasizeColor: Color? = null,
     onClick: () -> Unit
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(if (emphasize) AppColors.SubtitleTag.copy(alpha = 0.16f) else Color.Transparent)
+            .background(emphasizeColor?.copy(alpha = 0.16f) ?: Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .padding(horizontal = 9.dp, vertical = 7.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = tint,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(15.dp)
         )
-        Spacer(modifier = Modifier.width(5.dp))
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = label,
             color = tint,
-            fontSize = 13.sp,
-            fontWeight = if (emphasize) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 12.sp,
+            fontWeight = if (emphasizeColor != null) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1
         )
     }
