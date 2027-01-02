@@ -177,6 +177,7 @@ internal fun TranscriptStudyPortraitLayout(
     onToggleFullscreen: () -> Unit,
     onPickSubtitle: () -> Unit,
     onEditCue: (SubtitleCue) -> Unit,
+    onAnalyzeCue: (SubtitleCue) -> Unit,
     onToggleShadowingRecord: () -> Unit
 ) {
     val palette = if (uiState.playerDarkTheme) TranscriptPalette.Dark else TranscriptPalette.Light
@@ -325,6 +326,7 @@ internal fun TranscriptStudyPortraitLayout(
                         }
                     },
                     onEditCue = onEditCue,
+                    onAnalyzeCue = onAnalyzeCue,
                     onPickSubtitle = onPickSubtitle,
                     onRestoreSubtitles = viewModel::toggleSubtitlesVisible
                 )
@@ -425,6 +427,7 @@ private fun SyncedTranscriptStage(
     onClearSelection: () -> Unit,
     onCueClick: (SubtitleCue, Boolean) -> Unit,
     onEditCue: (SubtitleCue) -> Unit,
+    onAnalyzeCue: (SubtitleCue) -> Unit,
     onPickSubtitle: () -> Unit,
     onRestoreSubtitles: () -> Unit
 ) {
@@ -499,7 +502,8 @@ private fun SyncedTranscriptStage(
                             mode = uiState.subtitleDisplayMode,
                             highlightedTokenIndex = spokenToken,
                             onCardClick = { onCueClick(cue, isActive) },
-                            onEditClick = { onEditCue(cue) }
+                            onEditClick = { onEditCue(cue) },
+                            onAnalyzeClick = { onAnalyzeCue(cue) }
                         )
                     }
                 }
@@ -529,7 +533,8 @@ private fun SyncedTranscriptStage(
                         mode = uiState.subtitleDisplayMode,
                         highlightedTokenIndex = -1,
                         onCardClick = { onCueClick(liveCue, true) },
-                        onEditClick = null
+                        onEditClick = null,
+                        onAnalyzeClick = { onAnalyzeCue(liveCue) }
                     )
                 }
             }
@@ -602,7 +607,8 @@ private fun TranscriptCueCard(
     mode: SubtitleDisplayMode,
     highlightedTokenIndex: Int,
     onCardClick: () -> Unit,
-    onEditClick: (() -> Unit)?
+    onEditClick: (() -> Unit)?,
+    onAnalyzeClick: () -> Unit
 ) {
     val showPrimary = when (mode) {
         SubtitleDisplayMode.BILINGUAL -> cue.primaryText.isNotBlank()
@@ -621,7 +627,7 @@ private fun TranscriptCueCard(
     val primaryColor = if (isActive) palette.primaryText else palette.inactiveText
     val secondaryColor = if (isActive) palette.secondaryText else palette.inactiveSecondaryText
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
@@ -719,47 +725,81 @@ private fun TranscriptCueCard(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = if (onEditClick != null) 30.dp else 4.dp)
-        ) {
-            if (!isPlaying) {
-                key(selectionClearVersion) {
-                    SelectionContainer {
-                        cueTextsContent()
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = if (onEditClick != null) 30.dp else 4.dp)
+            ) {
+                if (!isPlaying) {
+                    key(selectionClearVersion) {
+                        SelectionContainer {
+                            cueTextsContent()
+                        }
                     }
+                } else {
+                    cueTextsContent()
                 }
-            } else {
-                cueTextsContent()
+            }
+
+            if (onEditClick != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(
+                            if (isActive) {
+                                palette.primaryGreen.copy(alpha = 0.14f)
+                            } else {
+                                palette.surfaceSoft.copy(alpha = 0.72f)
+                            }
+                        )
+                        .clickable {
+                            onClearSelection()
+                            onEditClick()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "修改字幕",
+                        tint = if (isActive) palette.primaryGreen else palette.iconInactive,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
         }
 
-        if (onEditClick != null) {
-            Box(
+        if (cue.primaryText.isNotBlank()) {
+            Row(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(
-                        if (isActive) {
-                            palette.primaryGreen.copy(alpha = 0.14f)
-                        } else {
-                            palette.surfaceSoft.copy(alpha = 0.72f)
-                        }
-                    )
-                    .clickable {
-                        onClearSelection()
-                        onEditClick()
-                    },
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.End
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Edit,
-                    contentDescription = "修改字幕",
-                    tint = if (isActive) palette.primaryGreen else palette.iconInactive,
-                    modifier = Modifier.size(14.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .border(
+                            width = 1.dp,
+                            color = palette.iconInactive.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(6.dp)
+                        )
+                        .clickable {
+                            onClearSelection()
+                            onAnalyzeClick()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 2.5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "解析",
+                        color = palette.secondaryText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal
+                    )
+                }
             }
         }
     }

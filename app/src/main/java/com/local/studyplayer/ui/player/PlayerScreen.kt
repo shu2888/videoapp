@@ -340,6 +340,9 @@ fun PlayerScreen(
                         viewModel.pauseForSubtitleEdit()
                         editingCue = cue
                     },
+                    onAnalyzeCue = { cue ->
+                        viewModel.analyzeSubtitleCue(cue)
+                    },
                     onToggleShadowingRecord = {
                         if (uiState.isRecording) {
                             viewModel.stopShadowingRecording()
@@ -431,6 +434,21 @@ fun PlayerScreen(
             onChangeSubtitleSelectionBgColor = viewModel::setSubtitleSelectionBgColor,
             onTogglePlayerDarkTheme = viewModel::setPlayerDarkTheme,
             onDismiss = { showMoreSheet = false }
+        )
+    }
+
+    uiState.analyzingCue?.let { cue ->
+        SentenceAnalysisSheet(
+            sentence = cue.primaryText,
+            fallbackTranslation = cue.secondaryText,
+            isLoading = uiState.isAnalyzingSentence,
+            result = uiState.sentenceAnalysisResult,
+            errorMessage = uiState.sentenceAnalysisError,
+            aiConfig = uiState.aiApiConfig,
+            isDarkTheme = uiState.playerDarkTheme,
+            onReanalyze = viewModel::reanalyzeCurrentSubtitleCue,
+            onSaveLlmConfig = viewModel::saveLlmApiConfig,
+            onDismiss = viewModel::dismissSentenceAnalysis
         )
     }
 

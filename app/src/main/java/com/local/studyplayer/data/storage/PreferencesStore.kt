@@ -150,7 +150,16 @@ class PreferencesStore(context: Context) {
             val obj = JSONObject(raw)
             com.local.studyplayer.data.model.AiApiConfig(
                 baiduAppId = obj.optString("baiduAppId", ""),
-                baiduSecretKey = obj.optString("baiduSecretKey", "")
+                baiduSecretKey = obj.optString("baiduSecretKey", ""),
+                llmBaseUrl = obj.optString(
+                    "llmBaseUrl",
+                    com.local.studyplayer.data.model.AiApiConfig.DEFAULT_LLM_BASE_URL
+                ).ifBlank { com.local.studyplayer.data.model.AiApiConfig.DEFAULT_LLM_BASE_URL },
+                llmApiKey = obj.optString("llmApiKey", ""),
+                llmModel = obj.optString(
+                    "llmModel",
+                    com.local.studyplayer.data.model.AiApiConfig.DEFAULT_LLM_MODEL
+                ).ifBlank { com.local.studyplayer.data.model.AiApiConfig.DEFAULT_LLM_MODEL }
             )
         } catch (_: Exception) {
             com.local.studyplayer.data.model.AiApiConfig()
@@ -161,6 +170,9 @@ class PreferencesStore(context: Context) {
         val obj = JSONObject().apply {
             put("baiduAppId", config.baiduAppId.trim())
             put("baiduSecretKey", config.baiduSecretKey.trim())
+            put("llmBaseUrl", config.llmBaseUrl.trim())
+            put("llmApiKey", config.llmApiKey.trim())
+            put("llmModel", config.llmModel.trim())
         }
         prefs.edit().putString(KEY_AI_API_CONFIG, obj.toString()).apply()
     }

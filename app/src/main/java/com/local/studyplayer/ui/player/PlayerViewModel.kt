@@ -28,6 +28,9 @@ import com.local.studyplayer.data.model.WordTiming
 import com.local.studyplayer.data.storage.SubtitleCueEdit
 import com.local.studyplayer.data.storage.SubtitleFileMutation
 import com.local.studyplayer.data.subtitle.BaiduTranslateClient
+import com.local.studyplayer.data.subtitle.SentenceAnalysisCache
+import com.local.studyplayer.data.subtitle.SentenceAnalysisClient
+import com.local.studyplayer.data.subtitle.SentenceAnalysisResult
 import com.local.studyplayer.data.subtitle.SubtitleParser
 import com.local.studyplayer.data.subtitle.WordTimingEngine
 import com.local.studyplayer.data.vocab.EbbinghausScheduler
@@ -90,6 +93,12 @@ data class PlayerUiState(
     val manualTranslateError: String? = null,
     val recentTranslations: List<BaiduTranslateClient.ManualTranslationResult> = emptyList(),
 
+    // Sentence grammar analysis ("句子解析") state
+    val analyzingCue: SubtitleCue? = null,
+    val isAnalyzingSentence: Boolean = false,
+    val sentenceAnalysisResult: SentenceAnalysisResult? = null,
+    val sentenceAnalysisError: String? = null,
+
     // Vocabulary book live state
     val savedVocabKeys: Set<String> = emptySet(),
     val dueVocabCount: Int = 0,
@@ -129,6 +138,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val repository = app.videoRepository
     private val prefs = app.preferencesStore
     private val vocabRepository = app.vocabRepository
+    private val analysisCache = SentenceAnalysisCache(application)
     private val shadowingRecorder = ShadowingRecorder(application)
 
     val exoPlayer: ExoPlayer = run {
@@ -167,6 +177,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var recordingTimerJob: Job? = null
     private var messageClearJob: Job? = null
     private var manualTranslateJob: Job? = null
+    private var sentenceAnalysisJob: Job? = null
 
     // Lightweight 1-cue cache so 40ms word-follow polling does zero allocations
     private var cachedWordCue: SubtitleCue? = null
@@ -1352,6 +1363,109 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         showMessage(
             if (added.isNew) "已加入生词本：$preview" else "已更新生词释义：$preview"
         )
+    }
+
+    // --- Sentence Grammar Analysis ("句子解析") ---
+
+    fun analyzeSubtitleCue(cue: SubtitleCue, forceRefresh: Boolean = false) {
+        val sentence = cue.primaryText.trim()
+        if (sentence.isEmpty()) {
+            showMessage("该条字幕暂无可解析的英文内容")
+            return
+        }
+
+        // Pause playback so the learner can read the grammar breakdown comfortably
+        pauseForSubtitleEdit()
+        sentenceAnalysisJob?.cancel()
+
+        val config = _uiState.value.aiApiConfig
+        val cached = if (!forceRefresh) analysisCache.get(sentence) else null
+        // Use cache immediately if available (unless AI is now configured and cache was only local fallback)
+        if (cached != null && (cached.isAiGenerated || !config.isLlmConfigured)) {
+            val mergedResult = if (cached.translation.isBlank() && cue.secondaryText.isNotBlank()) {
+                cached.copy(translation = cue.secondaryText.trim())
+            } else {
+                cached
+            }
+            _uiState.update {
+                it.copy(
+                    analyzingCue = cue,
+                    isAnalyzingSentence = false,
+                    sentenceAnalysisResult = mergedResult,
+                    sentenceAnalysisError = null
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                analyzingCue = cue,
+                isAnalyzingSentence = true,
+                sentenceAnalysisResult = null,
+                sentenceAnalysisError = null
+            )
+        }
+
+        sentenceAnalysisJob = viewModelScope.launch {
+            try {
+                val result = SentenceAnalysisClient.analyzeSentence(
+                    sentence = sentence,
+                    existingTranslation = cue.secondaryText,
+                    config = config
+                )
+                analysisCache.put(result)
+                _uiState.update {
+                    it.copy(
+                        isAnalyzingSentence = false,
+                        sentenceAnalysisResult = result,
+                        sentenceAnalysisError = null
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isAnalyzingSentence = false,
+                        sentenceAnalysisError = e.message ?: "句子解析失败，请检查网络或 AI 接口配置"
+                    )
+                }
+            }
+        }
+    }
+
+    fun reanalyzeCurrentSubtitleCue() {
+        val cue = _uiState.value.analyzingCue ?: return
+        analyzeSubtitleCue(cue, forceRefresh = true)
+    }
+
+    fun saveLlmApiConfig(baseUrl: String, apiKey: String, model: String) {
+        val updated = _uiState.value.aiApiConfig.copy(
+            llmBaseUrl = baseUrl.trim().ifBlank { AiApiConfig.DEFAULT_LLM_BASE_URL },
+            llmApiKey = apiKey.trim(),
+            llmModel = model.trim().ifBlank { AiApiConfig.DEFAULT_LLM_MODEL }
+        )
+        prefs.saveAiApiConfig(updated)
+        _uiState.update { it.copy(aiApiConfig = updated) }
+        showMessage(
+            if (updated.isLlmConfigured) "已保存 AI 解析配置" else "已清除 AI Key，将使用本地基础解析"
+        )
+        _uiState.value.analyzingCue?.let { cue ->
+            analyzeSubtitleCue(cue, forceRefresh = true)
+        }
+    }
+
+    fun dismissSentenceAnalysis() {
+        sentenceAnalysisJob?.cancel()
+        sentenceAnalysisJob = null
+        _uiState.update {
+            it.copy(
+                analyzingCue = null,
+                isAnalyzingSentence = false,
+                sentenceAnalysisError = null
+            )
+        }
     }
 
     // --- Shadowing (跟读复读) controls ---
